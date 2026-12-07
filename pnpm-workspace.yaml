@@ -1,0 +1,14 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# nestjs-zod has no release declaring NestJS 12 support yet (latest: 5.6.0).
+# It works at runtime; drop this rule once a release lists ^12.
+peerDependencyRules:
+  allowedVersions:
+    'nestjs-zod>@nestjs/common': '12'
+
+onlyBuiltDependencies:
+  - esbuild
+  - lightningcss
+  - '@nestjs/core'

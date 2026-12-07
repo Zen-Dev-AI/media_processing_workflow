@@ -1,0 +1,54 @@
+import { defineConfig, devices } from '@playwright/test';
+import {
+  API_PORT,
+  API_URL,
+  TEST_DATABASE_URL,
+  WEB_PORT,
+  WEB_URL,
+} from './setup/env.js';
+
+export default defineConfig({
+  testDir: './tests',
+  globalSetup: './setup/global-setup.ts',
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 2 : 0,
+  reporter: [['html', { open: 'never' }], ['list']],
+  use: {
+    baseURL: WEB_URL,
+    trace: 'on-first-retry',
+  },
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+    },
+  ],
+  // Dedicated servers on their own ports, never reused, so a running
+  // `pnpm dev` (and its database) is left alone.
+  webServer: [
+    {
+      command: 'pnpm --filter @repo/api build && pnpm --filter @repo/api start',
+      url: `${API_URL}/health`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        API_PORT: String(API_PORT),
+        DATABASE_URL: TEST_DATABASE_URL,
+        CORS_ORIGIN: WEB_URL,
+      },
+    },
+    {
+      // --bypass-lock: Vite refuses a second dev server for the same project
+      // by default; this lets the suite run while `pnpm dev` is up.
+      command: `pnpm --filter @repo/web exec vite dev --port ${WEB_PORT} --strictPort --bypass-lock`,
+      url: WEB_URL,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        VITE_API_URL: API_URL,
+      },
+    },
+  ],
+});

@@ -1,0 +1,27 @@
+schema: spec-driven
+
+# Project context: constraints an agent cannot infer by reading the code.
+context: |
+  OpenSpec is this project's only record of technical decisions (there is no ADR folder).
+  Every design.md must state the decisions taken, the alternatives considered, and why.
+  Learning project built to enterprise-grade patterns; the focus is fullstack software
+  engineering, not cloud operations. Keep infrastructure work minimal.
+  Everything must run locally (docker compose + pnpm dev). External services (object
+  storage, transcoding, AI analysis) sit behind an interface with a local stand-in and a
+  real AWS implementation chosen by env config; AWS implementations are optional.
+  Orchestration is Temporal (local dev server). Temporal workflow code must stay
+  deterministic: all I/O and side effects belong in activities.
+  The template's architectural rules in AGENTS.md (contract-first Zod schemas in
+  @repo/contracts, dependency boundaries, .js import extensions) apply to every change.
+
+rules:
+  proposal:
+    - State what is out of scope.
+  design:
+    - Record each decision with the alternatives considered and the reason for the choice.
+    - For any external service, name the interface, its local stand-in, and its AWS implementation.
+    - Describe failure modes - what is retried, what fails the job, and how the error reaches the UI.
+  tasks:
+    - Follow the vertical slice order in docs/adding-a-feature.md (contracts, db, api/worker, web, e2e).
+    - Include unit tests for new services and activities, and Playwright coverage for new user flows.
+    - End with the verification commands from AGENTS.md.
