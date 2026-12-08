@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { jobsQueryOptions } from '~/api/jobs';
 import { JobTable } from './components/job-table';
+import { UploadForm } from './components/upload-form';
 
 export const Route = createFileRoute('/jobs/')({
   component: JobsPage,
@@ -15,9 +16,12 @@ function JobsPage() {
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Jobs</h1>
         <p className="text-sm text-muted-foreground">
-          Processing jobs and their status. This list refreshes automatically.
+          Upload an audio or video file to start a job. This list refreshes
+          automatically.
         </p>
       </div>
+
+      <UploadForm />
 
       {jobsQuery.isPending && (
         <p className="text-sm text-muted-foreground">Loading jobs...</p>
@@ -34,7 +38,7 @@ function JobsPage() {
           data-testid="empty-jobs"
           className="text-center text-sm text-muted-foreground"
         >
-          No jobs yet. Jobs started through the API appear here.
+          No jobs yet. Upload a file to start one.
         </p>
       )}
 

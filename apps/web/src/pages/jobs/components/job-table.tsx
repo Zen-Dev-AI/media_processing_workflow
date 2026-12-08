@@ -1,9 +1,14 @@
 import type { Job } from '@repo/contracts/jobs';
 import { Fragment } from 'react';
-import { formatDateTime, formatDuration } from '../lib/format';
+import {
+  formatBytes,
+  formatDateTime,
+  formatDuration,
+  formatMetadataSummary,
+} from '../lib/format';
 import { JobStatusBadge } from './job-status-badge';
 
-/** Read-only list of jobs: no controls to create, retry, cancel or change. */
+/** List of jobs: no controls to retry, cancel or change them. */
 export function JobTable({ jobs }: { jobs: Job[] }) {
   return (
     <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
@@ -14,7 +19,13 @@ export function JobTable({ jobs }: { jobs: Job[] }) {
               Job
             </th>
             <th scope="col" className="px-4 py-2 font-medium">
+              File
+            </th>
+            <th scope="col" className="px-4 py-2 font-medium">
               Status
+            </th>
+            <th scope="col" className="px-4 py-2 font-medium">
+              Media
             </th>
             <th scope="col" className="px-4 py-2 font-medium">
               Created
@@ -34,11 +45,25 @@ export function JobTable({ jobs }: { jobs: Job[] }) {
                 <td className="px-4 py-3 font-mono text-xs" title={job.id}>
                   {job.id.slice(0, 8)}
                 </td>
+                <td className="max-w-56 px-4 py-3">
+                  <div className="truncate" title={job.source.filename}>
+                    {job.source.filename}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {formatBytes(job.source.sizeBytes)}
+                  </div>
+                </td>
                 <td className="px-4 py-3">
                   <JobStatusBadge
                     status={job.status}
                     data-testid={`job-status-${job.id}`}
                   />
+                </td>
+                <td
+                  data-testid={`job-metadata-${job.id}`}
+                  className="px-4 py-3 whitespace-nowrap text-muted-foreground"
+                >
+                  {job.metadata ? formatMetadataSummary(job.metadata) : '—'}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
                   {formatDateTime(job.createdAt)}
@@ -55,7 +80,7 @@ export function JobTable({ jobs }: { jobs: Job[] }) {
               {job.status === 'failed' && job.errorMessage && (
                 <tr>
                   <td
-                    colSpan={4}
+                    colSpan={6}
                     data-testid={`job-error-${job.id}`}
                     className="px-4 pb-3 text-xs text-destructive"
                   >

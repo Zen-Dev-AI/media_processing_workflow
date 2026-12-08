@@ -2,8 +2,8 @@ import { type Job, JobListResponseSchema } from '@repo/contracts/jobs';
 import { queryOptions } from '@tanstack/react-query';
 import { api } from './client';
 
-// Read-only: the UI lists jobs but never creates or changes them (jobs are
-// started through POST /jobs). Responses are parsed against @repo/contracts.
+// The UI lists jobs but never changes them. Jobs are created by finished
+// uploads (see uploads.ts). Responses are parsed against @repo/contracts.
 
 /** How often the jobs list refreshes (design D11). */
 export const JOBS_REFETCH_INTERVAL_MS = 2000;

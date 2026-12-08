@@ -38,8 +38,8 @@
 
 ## 6. Web: upload form and richer job table (`apps/web`)
 
-- [ ] 6.1 Add `src/api/uploads.ts` (`requestUpload` parsed with `CreateUploadResponseSchema`, `uploadFile` posting `FormData` with fields first and the file last) and update `src/api/jobs.ts` for the new job shape; verify web typecheck and lint pass
-- [ ] 6.2 Add `pages/jobs/components/upload-form.tsx` (D13: accept list, browser checks for type and `MAX_UPLOAD_BYTES`, uploading and started states, `role="alert"` errors, jobs query invalidated) and the new table columns (filename, `formatBytes` size, metadata summary); verify in the browser that uploading `clip.mp4` shows the progress states and the job appears and succeeds with its metadata without a reload, a PDF is rejected without any request, and the page has no retry, cancel or change controls
+- [x] 6.1 Add `src/api/uploads.ts` (`requestUpload` parsed with `CreateUploadResponseSchema`, `uploadFile` posting `FormData` with fields first and the file last) and update `src/api/jobs.ts` for the new job shape; verify web typecheck and lint pass
+- [x] 6.2 Add `pages/jobs/components/upload-form.tsx` (D13: accept list, browser checks for type and `MAX_UPLOAD_BYTES`, uploading and started states, `role="alert"` errors, jobs query invalidated) and the new table columns (filename, `formatBytes` size, metadata summary); verify in the browser that uploading `clip.mp4` shows the progress states and the job appears and succeeds with its metadata without a reload, a PDF is rejected without any request, and the page has no retry, cancel or change controls
 
 ## 7. End-to-end tests (`apps/e2e`)
 
