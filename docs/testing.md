@@ -9,6 +9,7 @@ This monorepo combines **Vitest 4** for fast unit tests and **Playwright** for e
 - **Database tests use PGlite:** `createTestDb()` from `@repo/db/testing` runs the real migrations against an in-memory Postgres (WebAssembly), so they need no Docker. Call `reset()` between tests and `close()` at the end.
 - **Workflow tests** (`apps/worker/src/workflows/*.spec.ts`) run on Temporal's time-skipping test server (`TestWorkflowEnvironment.createTimeSkipping()`) with mocked activities, so retries and backoff finish instantly. The SDK downloads the test server binary on first run.
 - **External services are faked at their interface** (`UploadStorage`, `UploadEventSource`, `MediaStorage`, `MediaProbe`). The S3 implementations are tested with a real `S3Client` whose `send` is stubbed, so commands are built by the SDK but never leave the process.
+- **Infrastructure tests** (`infra/test/`) synthesize the CDK stack and assert on the CloudFormation template with `aws-cdk-lib/assertions` (bucket settings, the queue and its DLQ, and each role's exact policy), plus unit tests for the deploy and env-sync scripts. They need no AWS account. `pnpm infra:check-access <stage>` is the live counterpart: it assumes each app role against a deployed stage and checks what it may and may not do.
 - **ffprobe tests run the real ffprobe** (`apps/worker/src/probe/ffprobe-media-probe.spec.ts`), so FFmpeg must be installed (see `docs/running-locally.md`; set `FFPROBE_PATH` if it is not on `PATH`). They serve `test-fixtures/media` over a local HTTP server, as signed S3 URLs are served in production. The mapping from ffprobe JSON to `MediaMetadata` is tested separately from recorded output.
 
 ### Shared test media (`test-fixtures/media`)
@@ -33,31 +34,47 @@ Playwright tests live in `apps/e2e/tests/` and are configured in `apps/e2e/playw
 
 - **Isolated from dev:** settings live in `apps/e2e/setup/env.ts`. The suite uses its own database (`app_db_test`, override with `E2E_DATABASE_URL`; the name must end in `_test`) and starts its own servers: `@repo/api` on `http://localhost:3101`, `@repo/web` on `http://localhost:3100`, and a `@repo/worker`. It never reuses running servers, so it is safe to run while `pnpm dev` is up.
 - **Temporal:** the jobs and upload tests need the Temporal dev server from `docker compose up` (`localhost:7233`). The suite's API and worker use their own task queue, `media-processing-e2e` (override with `E2E_TEMPORAL_TASK_QUEUE`), so a dev worker on `media-processing` never picks up e2e jobs, and the e2e worker never touches dev jobs. The worker has no HTTP port, so Playwright waits for its `Polling task queue` log line before starting the tests.
-- **LocalStack and FFmpeg:** uploads go through LocalStack from `docker compose up` (`localhost:4566`, override with `E2E_AWS_ENDPOINT_URL`). The suite's API and worker use the e2e-only resources the init script creates: buckets `ingest-e2e` and `media-e2e` and queue `ingest-events-e2e`. A dev API never sees e2e upload events, and the e2e API never sees dev ones. The e2e worker runs ffprobe, so FFmpeg must be installed (or `FFPROBE_PATH` set).
-- **Global setup (`apps/e2e/setup/global-setup.ts`):** creates `app_db_test` if missing, applies migrations with `runMigrations()` from `@repo/db`, and purges `ingest-events-e2e`, so events left by an interrupted run cannot create jobs. It fails with a hint if LocalStack is not running.
+- **The `e2e` AWS stage:** uploads go through real S3 and SQS in the `MediaIngestion-e2e` stack, deployed with `pnpm infra:deploy e2e`. It has its own buckets, queue and roles, and its CORS rule allows the suite's web origin (`http://localhost:3100`), so a dev API never sees e2e upload events and the e2e API never sees dev ones. The suite reads the stage's bucket names, queue URL and role ARNs from `infra/cdk-outputs.json` when `playwright.config.ts` loads; nothing about the stage goes in a `.env` file. If the outputs are missing, the run stops before starting any server, with `Deploy the e2e stage: pnpm infra:deploy e2e`.
+- **Two kinds of credentials:** the test runner (global setup and the `sendUploadEvent` helper) uses your own SSO profile directly. The suite's API and worker get the same profile plus their role ARN, so they run as `ApiRole` and `WorkerRole` with role session names `media-e2e-api` and `media-e2e-worker`, exactly as the dev apps do. The profile is `E2E_AWS_PROFILE`, else `AWS_PROFILE`, else `default`.
+- **FFmpeg:** the e2e worker runs ffprobe against signed S3 URLs, so FFmpeg must be installed (or `FFPROBE_PATH` set).
+- **Global setup (`apps/e2e/setup/global-setup.ts`):** runs before any test and
+  1. checks you are signed in (STS `GetCallerIdentity`); if not, it stops with `Sign in to AWS: aws sso login`;
+  2. checks the stage exists (`HeadBucket` on the landing bucket); if not, it stops with the deploy hint;
+  3. creates `app_db_test` if missing and applies migrations with `runMigrations()` from `@repo/db`;
+  4. deletes objects left under `uploads/` in the landing bucket by an interrupted run.
+
+  It does **not** purge the queue: an SQS purge can take up to 60 seconds and drops events sent meanwhile. A stale event left in the queue is harmless once its upload is gone, because an event for a missing object creates no job.
+
 - **Database Fixture (`apps/e2e/fixtures/db.fixture.ts`):** Extends `@playwright/test` with `db` and `resetDb` fixtures using `createDb()` from `@repo/db`. Each test resets `todos` and `jobs` via `TRUNCATE TABLE todos, jobs RESTART IDENTITY CASCADE` for deterministic runs.
 - **Contract Assertions:** API tests parse responses with Zod schemas imported from `@repo/contracts` (`TodoResponseSchema`, `JobListResponseSchema`, etc.).
 - **Uploads in tests:** `apps/e2e/fixtures/uploads.ts` does what the browser does: `POST /uploads`, then a multipart post to storage with the signed fields first and the file last. Page tests pick files with `setInputFiles`, so the real form and the real storage upload run.
-- **Waiting for upload events and workflows:** a job appears only after storage's event reaches the queue and the API's consumer handles it, and it finishes after the worker promotes and probes the file. This usually takes a second or two. API tests poll `GET /jobs` with `expect.poll` until the job is final, and page tests rely on the page's own polling with a longer `toHaveText` timeout (`FINAL_STATUS_TIMEOUT_MS`).
-- **Proving that nothing happened:** for cases that must not create a job (storage rejects the upload, an event for a missing object), the test waits a few seconds (`NO_JOB_WAIT_MS`), longer than the consumer takes to handle a real event, and then checks that `GET /jobs` is empty.
-- **Duplicate events:** `sendUploadEvent` sends an S3 event to `ingest-events-e2e` by hand, as a redelivered notification would arrive.
+- **Waiting for upload events and workflows:** a job appears only after storage's event reaches the queue and the API's consumer handles it, and it finishes after the worker promotes and probes the file. On the real stage S3 delivered events in 0.3 to 1.3 seconds (median 0.8 s, measured over 20 uploads in the D12 spike of `add-aws-dev-environment`), so a job usually finishes in a few seconds. API tests poll `GET /jobs` with `expect.poll` until the job is final, and page tests rely on the page's own polling with a longer `toHaveText` timeout. Both use `FINAL_STATUS_TIMEOUT_MS` (30 s, in `fixtures/uploads.ts`), which leaves room for a cold worker, first-use role sessions and activity retries.
+- **Proving that nothing happened:** for cases that must not create a job (storage rejects the upload, an event for a missing object), the test waits `NO_JOB_WAIT_MS` (5 s, in `tests/uploads.spec.ts`, about four times the slowest measured delivery) and then checks that `GET /jobs` is empty.
+- **Duplicate events:** `sendUploadEvent` sends an S3 event to the e2e queue by hand, with your SSO profile, as a redelivered notification would arrive.
 
 ### Running E2E Tests Locally
 
-1. Make sure FFmpeg is installed (`ffprobe -version` works) and the LocalStack token is in the root `.env` (see `docs/running-locally.md`). Then start PostgreSQL, Temporal and LocalStack and wait until they are healthy (the suite creates and migrates its own database; LocalStack's init script creates the e2e buckets and queue):
+1. Make sure FFmpeg is installed (`ffprobe -version` works) and you are signed in to AWS (`aws sts get-caller-identity` works; if not, run `aws sso login`). If your profile is not the default one, set `AWS_PROFILE` (or `E2E_AWS_PROFILE`) in the shell.
+2. Deploy the `e2e` stage (first time, or after it was destroyed; see `docs/running-locally.md` for account setup):
+   ```bash
+   pnpm infra:deploy e2e
+   ```
+3. Start PostgreSQL and Temporal and wait until they are healthy (the suite creates and migrates its own database):
    ```bash
    docker compose up -d --wait
    ```
-2. Install Chromium (first time only):
+4. Install Chromium (first time only):
    ```bash
    pnpm --filter @repo/e2e exec playwright install chromium
    ```
-3. Build shared packages and run Playwright:
+5. Build shared packages and run Playwright:
    ```bash
    pnpm build
    pnpm test:e2e
    ```
-4. To debug interactively with Playwright UI:
+6. To debug interactively with Playwright UI:
    ```bash
    pnpm --filter @repo/e2e test:e2e:ui
    ```
+
+When you are done for a while, tear the stage down with `pnpm infra:destroy e2e`; it costs almost nothing while idle, but nothing in it needs to persist.

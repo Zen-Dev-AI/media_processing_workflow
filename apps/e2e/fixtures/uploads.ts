@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
+import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import { expect, type APIRequestContext } from '@playwright/test';
 import { type Job, JobListResponseSchema } from '@repo/contracts/jobs';
 import {
@@ -10,19 +11,19 @@ import {
 } from '@repo/contracts/uploads';
 import {
   API_URL,
+  AWS_PROFILE,
+  loadE2eStage,
   MEDIA_FIXTURES_DIR,
-  TEST_AWS_ENV,
-  TEST_INGEST_BUCKET,
-  TEST_INGEST_QUEUE_URL,
 } from '../setup/env.js';
 
-// Helpers for tests that go through the whole upload path: API -> LocalStack
-// S3 -> S3 event on SQS -> API consumer -> Temporal -> worker.
+// Helpers for tests that go through the whole upload path: API -> S3 (the
+// e2e AWS stage) -> S3 event on SQS -> API consumer -> Temporal -> worker.
 
 /**
- * A job reaches its final status within a few seconds: the event arrives
- * through a long poll, and promote and probe are fast on tiny files. Allow for
- * a cold worker and retries.
+ * A job reaches its final status within a few seconds: the D12 spike measured
+ * S3 -> SQS delivery at 1.3 s at most, and promote and probe (ffprobe reading a
+ * signed HTTPS URL) are fast on tiny files. Allow for a cold worker, STS role
+ * sessions on first use, and activity retries.
  */
 export const FINAL_STATUS_TIMEOUT_MS = 30_000;
 
@@ -108,24 +109,23 @@ export async function waitForFinalJob(
  * queue by hand, as a redelivered or duplicated notification would arrive.
  */
 export async function sendUploadEvent(jobId: string): Promise<void> {
+  const stage = loadE2eStage();
+  // The test runner is tooling, not an app: it uses the developer's own
+  // sign-in, not one of the stage's app roles (design D10).
   const sqs = new SQSClient({
-    endpoint: TEST_AWS_ENV.AWS_ENDPOINT_URL,
-    region: TEST_AWS_ENV.AWS_REGION,
-    credentials: {
-      accessKeyId: TEST_AWS_ENV.AWS_ACCESS_KEY_ID,
-      secretAccessKey: TEST_AWS_ENV.AWS_SECRET_ACCESS_KEY,
-    },
+    region: stage.region,
+    credentials: fromNodeProviderChain({ profile: AWS_PROFILE }),
   });
   try {
     await sqs.send(
       new SendMessageCommand({
-        QueueUrl: TEST_INGEST_QUEUE_URL,
+        QueueUrl: stage.ingestQueueUrl,
         MessageBody: JSON.stringify({
           Records: [
             {
               eventName: 'ObjectCreated:Post',
               s3: {
-                bucket: { name: TEST_INGEST_BUCKET },
+                bucket: { name: stage.ingestBucket },
                 object: { key: uploadKey(jobId) },
               },
             },

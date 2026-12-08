@@ -12,10 +12,12 @@ import {
 import { API_URL } from '../setup/env.js';
 
 /**
- * How long to wait before concluding an event created no job. The consumer
- * long-polls, so a real event is handled well within this.
+ * How long to wait before concluding an event created no job. The D12 spike
+ * measured S3 -> SQS delivery on the real stage at 0.3-1.3 s (median 0.8 s)
+ * over 20 uploads, and the consumer long-polls, so a real event is handled
+ * well within this (about 4x the slowest delivery).
  */
-const NO_JOB_WAIT_MS = 4_000;
+const NO_JOB_WAIT_MS = 5_000;
 
 test.describe('Uploads and ingestion (API)', () => {
   test.beforeEach(async ({ resetDb }) => {

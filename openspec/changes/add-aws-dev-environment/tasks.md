@@ -28,10 +28,10 @@ This change has no contract or database work. It starts with the infrastructure 
 
 ## 5. End-to-end tests against the `e2e` stage
 
-- [ ] 5.1 Make `playwright.config.ts` and `setup/env.ts` read the `MediaIngestion-e2e` outputs, pass the names, `AWS_PROFILE` and each app's `AWS_ROLE_ARN` (sessions `media-e2e-api` and `media-e2e-worker`) to the e2e API and worker, and remove the LocalStack settings. Make the e2e helpers (`fixtures/uploads.ts`) use the developer's SSO profile. Verify e2e typecheck and lint pass
-- [ ] 5.2 Rewrite global setup per D10: identity check, stage check, migration, and cleanup of leftover `uploads/` objects, with no queue purge. Verify that running the suite with an invalid profile stops with the sign-in message, that running it with the e2e outputs missing stops with the deploy message, and that neither run executes a test
-- [ ] 5.3 Set `NO_JOB_WAIT_MS` and `FINAL_STATUS_TIMEOUT_MS` from the spike's measured delivery times; verify `pnpm test:e2e` passes against the `e2e` stage twice in a row
-- [ ] 5.4 Update `docs/testing.md`: prerequisites (sign-in, deployed `e2e` stage, FFmpeg), how the suite gets its stage settings, the test runner's versus the apps' credentials, cleanup instead of purge, and timeouts. Verify the documented steps run as written
+- [x] 5.1 Make `playwright.config.ts` and `setup/env.ts` read the `MediaIngestion-e2e` outputs, pass the names, `AWS_PROFILE` and each app's `AWS_ROLE_ARN` (sessions `media-e2e-api` and `media-e2e-worker`) to the e2e API and worker, and remove the LocalStack settings. Make the e2e helpers (`fixtures/uploads.ts`) use the developer's SSO profile. Verify e2e typecheck and lint pass
+- [x] 5.2 Rewrite global setup per D10: identity check, stage check, migration, and cleanup of leftover `uploads/` objects, with no queue purge. Verify that running the suite with an invalid profile stops with the sign-in message, that running it with the e2e outputs missing stops with the deploy message, and that neither run executes a test
+- [x] 5.3 Set `NO_JOB_WAIT_MS` and `FINAL_STATUS_TIMEOUT_MS` from the spike's measured delivery times; verify `pnpm test:e2e` passes against the `e2e` stage twice in a row
+- [x] 5.4 Update `docs/testing.md`: prerequisites (sign-in, deployed `e2e` stage, FFmpeg), how the suite gets its stage settings, the test runner's versus the apps' credentials, cleanup instead of purge, and timeouts. Verify the documented steps run as written
 
 ## 6. Remove LocalStack and update project rules
 

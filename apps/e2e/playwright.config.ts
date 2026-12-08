@@ -2,14 +2,18 @@ import { defineConfig, devices } from '@playwright/test';
 import {
   API_PORT,
   API_URL,
-  TEST_AWS_ENV,
+  apiAwsEnv,
+  loadE2eStage,
   TEST_DATABASE_URL,
-  TEST_INGEST_QUEUE_URL,
-  TEST_MEDIA_BUCKET,
   TEST_TASK_QUEUE,
   WEB_PORT,
   WEB_URL,
+  workerAwsEnv,
 } from './setup/env.js';
+
+// The web servers start before global setup, so a missing stage has to stop
+// the run here, with the deploy step, rather than as a server env error.
+const stage = loadE2eStage();
 
 export default defineConfig({
   testDir: './tests',
@@ -42,14 +46,13 @@ export default defineConfig({
         DATABASE_URL: TEST_DATABASE_URL,
         CORS_ORIGIN: WEB_URL,
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
-        ...TEST_AWS_ENV,
-        INGEST_QUEUE_URL: TEST_INGEST_QUEUE_URL,
+        ...apiAwsEnv(stage),
         INGESTION_ENABLED: 'true',
       },
     },
     {
       // The worker serves no HTTP, so wait for its "polling" log line instead.
-      // It needs Temporal and LocalStack from `docker compose up`, and
+      // It needs Temporal from `docker compose up`, the e2e AWS stage, and
       // ffprobe (FFmpeg) on PATH or at FFPROBE_PATH.
       command:
         'pnpm --filter @repo/worker build && pnpm --filter @repo/worker start',
@@ -59,8 +62,7 @@ export default defineConfig({
       env: {
         DATABASE_URL: TEST_DATABASE_URL,
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
-        ...TEST_AWS_ENV,
-        MEDIA_BUCKET: TEST_MEDIA_BUCKET,
+        ...workerAwsEnv(stage),
         FFPROBE_PATH: process.env.FFPROBE_PATH ?? 'ffprobe',
       },
     },
