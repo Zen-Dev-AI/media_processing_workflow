@@ -4,6 +4,7 @@ import {
   Logger,
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -15,7 +16,7 @@ import {
 } from '@temporalio/worker';
 import type { JobActivities } from '../activities/activities.js';
 import { JobStatusActivities } from '../activities/job-status.activities.js';
-import { ProcessingActivities } from '../activities/processing.activities.js';
+import { MediaActivities } from '../activities/media.activities.js';
 import type { EnvConfig } from '../config/env.schema.js';
 
 /**
@@ -26,7 +27,7 @@ import type { EnvConfig } from '../config/env.schema.js';
  */
 @Injectable()
 export class TemporalWorkerService
-  implements OnApplicationBootstrap, OnApplicationShutdown
+  implements OnApplicationBootstrap, OnModuleDestroy, OnApplicationShutdown
 {
   private readonly logger = new Logger(TemporalWorkerService.name);
   private connection?: NativeConnection;
@@ -36,7 +37,7 @@ export class TemporalWorkerService
   constructor(
     private readonly config: ConfigService<EnvConfig, true>,
     private readonly jobStatus: JobStatusActivities,
-    private readonly processing: ProcessingActivities,
+    private readonly media: MediaActivities,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -69,15 +70,19 @@ export class TemporalWorkerService
     );
   }
 
-  async onApplicationShutdown(signal?: string): Promise<void> {
+  // Nest runs every onModuleDestroy hook before any onApplicationShutdown
+  // hook. Draining here means in-flight activities finish while the database
+  // and S3 connections (closed in onApplicationShutdown) are still open.
+  async onModuleDestroy(): Promise<void> {
     if (this.worker?.getState() === 'RUNNING') {
-      this.logger.log(
-        `Shutting down Temporal worker${signal ? ` (${signal})` : ''}`,
-      );
+      this.logger.log('Shutting down Temporal worker');
       // Stops polling and waits for in-flight tasks to finish.
       this.worker.shutdown();
     }
     await this.running;
+  }
+
+  async onApplicationShutdown(): Promise<void> {
     await this.connection?.close();
   }
 
@@ -86,9 +91,8 @@ export class TemporalWorkerService
       markRunning: this.jobStatus.markRunning.bind(this.jobStatus),
       markSucceeded: this.jobStatus.markSucceeded.bind(this.jobStatus),
       markFailed: this.jobStatus.markFailed.bind(this.jobStatus),
-      simulateProcessing: this.processing.simulateProcessing.bind(
-        this.processing,
-      ),
+      promoteSource: this.media.promoteSource.bind(this.media),
+      probeMedia: this.media.probeMedia.bind(this.media),
     };
   }
 }

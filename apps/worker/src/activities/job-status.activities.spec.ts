@@ -1,7 +1,18 @@
 import { JOB_ERROR_MESSAGE_MAX_LENGTH } from '@repo/contracts';
+import type { MediaMetadata } from '@repo/contracts/uploads';
 import { createTestDb, type TestDb } from '@repo/db/testing';
 import { getJob, insertJob } from './job.factory.js';
 import { JobStatusActivities } from './job-status.activities.js';
+
+const METADATA: MediaMetadata = {
+  container: {
+    formatName: 'mov,mp4,m4a,3gp,3g2,mj2',
+    durationSeconds: 1,
+    bitRate: 84832,
+  },
+  video: { codec: 'h264', width: 320, height: 240, frameRate: 25 },
+  audio: { codec: 'aac', channels: 1, sampleRate: 44100 },
+};
 
 describe('JobStatusActivities (real SQL on PGlite)', () => {
   let testDb: TestDb;
@@ -73,7 +84,7 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
         startedAt: new Date(),
       });
 
-      await activities.markSucceeded(job.id);
+      await activities.markSucceeded(job.id, METADATA);
 
       const after = await getJob(testDb.db, job.id);
       expect(after.status).toBe('succeeded');
@@ -81,12 +92,33 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
       expect(after.errorMessage).toBeNull();
     });
 
+    it('stores the media metadata in the same update', async () => {
+      const job = await insertJob(testDb.db, 'running');
+
+      await activities.markSucceeded(job.id, METADATA);
+
+      expect((await getJob(testDb.db, job.id)).mediaMetadata).toEqual(METADATA);
+    });
+
+    it.each(['queued', 'failed'] as const)(
+      'does not write metadata to a %s job',
+      async (status) => {
+        const job = await insertJob(testDb.db, status);
+
+        await activities.markSucceeded(job.id, METADATA);
+
+        const after = await getJob(testDb.db, job.id);
+        expect(after.mediaMetadata).toBeNull();
+        expect(after).toEqual(job);
+      },
+    );
+
     it('is a no-op when repeated after success', async () => {
       const job = await insertJob(testDb.db, 'running');
-      await activities.markSucceeded(job.id);
+      await activities.markSucceeded(job.id, METADATA);
       const first = await getJob(testDb.db, job.id);
 
-      await activities.markSucceeded(job.id);
+      await activities.markSucceeded(job.id, METADATA);
 
       expect(await getJob(testDb.db, job.id)).toEqual(first);
     });
@@ -94,7 +126,7 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
     it('does not complete a job that never started running', async () => {
       const job = await insertJob(testDb.db, 'queued');
 
-      await activities.markSucceeded(job.id);
+      await activities.markSucceeded(job.id, METADATA);
 
       expect(await getJob(testDb.db, job.id)).toEqual(job);
     });
@@ -105,7 +137,7 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
         completedAt: new Date(),
       });
 
-      await activities.markSucceeded(job.id);
+      await activities.markSucceeded(job.id, METADATA);
 
       expect(await getJob(testDb.db, job.id)).toEqual(job);
     });

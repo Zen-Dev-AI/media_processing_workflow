@@ -214,6 +214,8 @@ processJob({ jobId }):
 - It is idempotent on retry: if the upload is missing but the source exists, the promote already happened, so it succeeds.
 - If both are missing, it throws non-retryable `SourceMissing` ("Uploaded file is no longer available").
 
+**How errors become non-retryable:** `MediaStorage` and `MediaProbe` throw plain domain errors (`SourceMissingError`, `UnsupportedMediaError`), and `MediaActivities` converts them to `ApplicationFailure.create({ type, nonRetryable: true })`. The retry policy itself lists no non-retryable types. Found while building task 5.4: the SDK types a plain `Error` by `error.constructor.name` (`SourceMissingError`), not `error.name`, so listing `SourceMissing` in `nonRetryableErrorTypes` did not match.
+
 **`probeMedia`:**
 
 - Gets a 5-minute signed GET URL for the source and calls `MediaProbe.probe(url)`.

@@ -9,14 +9,16 @@ import {
 } from '@temporalio/workflow';
 import type {
   JobStatusActivitiesApi,
-  ProcessingActivitiesApi,
+  MediaActivitiesApi,
 } from '../activities/activities.js';
 
-// Processing: a few quick retries, then give up so the job can fail (D8).
-const { simulateProcessing } = proxyActivities<ProcessingActivitiesApi>({
-  startToCloseTimeout: '30 seconds',
+// Media steps (D8): up to 5 attempts with backoff for I/O errors. Failures
+// that retrying cannot fix (SourceMissing, UnsupportedMedia) are thrown as
+// non-retryable by the activities, so they fail on the first attempt.
+const { promoteSource, probeMedia } = proxyActivities<MediaActivitiesApi>({
+  startToCloseTimeout: '2 minutes',
   retry: {
-    maximumAttempts: 3,
+    maximumAttempts: 5,
     initialInterval: '1 second',
     backoffCoefficient: 2,
   },
@@ -36,15 +38,17 @@ const { markRunning, markSucceeded, markFailed } =
   });
 
 /**
- * One run per job; the workflow ID is the job id (D5). Records progress in
- * Postgres through activities (D3) and, on failure, records the error and
- * rethrows so Temporal also shows the run as failed (D9).
+ * One run per job; the workflow ID is the job id (D5). Promotes the upload
+ * to its long-term key, reads its metadata with ffprobe, and stores it.
+ * Records progress in Postgres through activities (D3) and, on failure,
+ * records the error and rethrows so Temporal also shows the run as failed.
  */
 export async function processJob(input: ProcessJobInput): Promise<void> {
   try {
     await markRunning(input.jobId);
-    await simulateProcessing(input.scenario);
-    await markSucceeded(input.jobId);
+    await promoteSource(input.jobId);
+    const metadata = await probeMedia(input.jobId);
+    await markSucceeded(input.jobId, metadata);
   } catch (err) {
     await markFailed(input.jobId, failureMessage(err));
     throw err;

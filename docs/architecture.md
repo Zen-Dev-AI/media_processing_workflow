@@ -92,15 +92,22 @@ Nest calls every `onModuleDestroy` hook before any `onApplicationShutdown` hook.
 
 The worker is a NestJS application context (DI, config, pino logging, no HTTP server). `TemporalWorkerService` connects to Temporal on bootstrap, polls the task queue from `TEMPORAL_TASK_QUEUE`, and stops the worker when Nest shuts down (Nest owns signal handling; the Temporal SDK's own signal handlers are disabled).
 
+- **Startup:** `FfprobeMediaProbe` runs `ffprobe -version` on bootstrap, before the Temporal worker starts polling. If ffprobe is missing, the worker exits with `ffprobe not found at "<path>": install FFmpeg or set FFPROBE_PATH`.
+- **Shutdown:** the Temporal worker drains in `onModuleDestroy`; the Temporal, Postgres and S3 connections close in `onApplicationShutdown`. In-flight activities therefore finish with their connections open (same rule as the API, see Shutdown order above).
+- **Permanent failures:** `MediaActivities` turns `SourceMissingError` and `UnsupportedMediaError` into non-retryable `ApplicationFailure`s typed `SourceMissing` and `UnsupportedMedia`, so the job fails on the first attempt. Other errors are retried by the workflow's retry policy. (The SDK types a plain `Error` by its class name, so an error's `name` alone is not enough.)
+
 ```text
 apps/worker/src/
 ├── main.ts                         # Nest application context, shutdown hooks
-├── worker.module.ts                # config, logger, database, activities, worker service
+├── worker.module.ts                # config, logger, database, storage, probe, activities, worker service
 ├── temporal/temporal-worker.service.ts
+├── aws/s3.module.ts                # S3 client from env (LocalStack or AWS)
+├── storage/                        # MediaStorage: promote an upload, signed read URL (S3MediaStorage)
+├── probe/                          # MediaProbe: ffprobe on a signed URL (FfprobeMediaProbe, output mapper)
 ├── activities/                     # side effects: Nest @Injectable providers (DI, @repo/db)
 │   ├── activities.ts               # activity interfaces (plain TS) the workflows type against
-│   ├── job-status.activities.ts    # guarded status writes to the jobs table
-│   └── processing.activities.ts    # processing steps
+│   ├── job-status.activities.ts    # guarded status writes to the jobs table (metadata on success)
+│   └── media.activities.ts         # promoteSource, probeMedia
 └── workflows/                      # deterministic orchestration, bundled by Temporal
     ├── index.ts                    # workflowsPath entry: re-exports every workflow
     └── process-job.workflow.ts

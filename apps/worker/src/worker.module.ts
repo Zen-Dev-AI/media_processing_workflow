@@ -3,8 +3,10 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
 import { type EnvConfig, validateEnv } from './config/env.schema.js';
 import { JobStatusActivities } from './activities/job-status.activities.js';
-import { ProcessingActivities } from './activities/processing.activities.js';
+import { MediaActivities } from './activities/media.activities.js';
 import { DatabaseModule } from './db/database.module.js';
+import { ProbeModule } from './probe/probe.module.js';
+import { StorageModule } from './storage/storage.module.js';
 import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
 
 @Module({
@@ -34,7 +36,9 @@ import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
       },
     }),
     DatabaseModule,
+    StorageModule,
+    ProbeModule,
   ],
-  providers: [JobStatusActivities, ProcessingActivities, TemporalWorkerService],
+  providers: [JobStatusActivities, MediaActivities, TemporalWorkerService],
 })
 export class WorkerModule {}

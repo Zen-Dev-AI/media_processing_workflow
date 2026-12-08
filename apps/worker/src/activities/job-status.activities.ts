@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, type Database, eq, inArray, jobs, sql } from '@repo/db';
+import type { MediaMetadata } from '@repo/contracts/uploads';
 import { DRIZZLE_DB } from '../db/database.module.js';
 import type { JobStatusActivitiesApi } from './activities.js';
 import { toSafeErrorMessage } from './error-message.js';
@@ -25,11 +26,12 @@ export class JobStatusActivities implements JobStatusActivitiesApi {
     this.logOutcome('running', jobId, updated.length);
   }
 
-  async markSucceeded(jobId: string): Promise<void> {
+  async markSucceeded(jobId: string, metadata: MediaMetadata): Promise<void> {
     const updated = await this.db
       .update(jobs)
       .set({
         status: 'succeeded',
+        mediaMetadata: metadata,
         completedAt: sql`now()`,
         updatedAt: sql`now()`,
       })

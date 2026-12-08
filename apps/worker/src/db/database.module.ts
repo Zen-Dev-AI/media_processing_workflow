@@ -1,4 +1,9 @@
-import { Global, Inject, Module, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Global,
+  Inject,
+  Module,
+  type OnApplicationShutdown,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createDb, type Database, type DbConnection } from '@repo/db';
 import type { EnvConfig } from '../config/env.schema.js';
@@ -26,12 +31,14 @@ export const DRIZZLE_DB = Symbol('DRIZZLE_DB');
   ],
   exports: [DRIZZLE_DB, DB_CONNECTION],
 })
-export class DatabaseModule implements OnModuleDestroy {
+export class DatabaseModule implements OnApplicationShutdown {
   constructor(
     @Inject(DB_CONNECTION) private readonly connection: DbConnection,
   ) {}
 
-  async onModuleDestroy(): Promise<void> {
+  // Closed after every onModuleDestroy hook, so activities still running
+  // while the Temporal worker drains can finish their database writes.
+  async onApplicationShutdown(): Promise<void> {
     await this.connection.close();
   }
 }
