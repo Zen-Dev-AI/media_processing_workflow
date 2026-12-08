@@ -34,8 +34,8 @@
 
 ## 6. Web (`apps/web`)
 
-- [ ] 6.1 Add `src/api/jobs.ts` (ky calls parsed with `JobListResponseSchema`, a `jobKeys` factory, and query options with `refetchInterval: 2000`), and verify typecheck passes
-- [ ] 6.2 Add the read-only `pages/jobs/` page (table with status badge, timestamps, error message for failed jobs, empty state, no mutating controls) and a nav link, and verify in the browser that a job created with curl appears and updates to its final status without a reload
+- [x] 6.1 Add `src/api/jobs.ts` (ky calls parsed with `JobListResponseSchema`, a `jobKeys` factory, and query options with `refetchInterval: 2000`), and verify typecheck passes
+- [x] 6.2 Add the read-only `pages/jobs/` page (table with status badge, timestamps, error message for failed jobs, empty state, no mutating controls) and a nav link, and verify in the browser that a job created with curl appears and updates to its final status without a reload
 
 ## 7. End-to-end tests (`apps/e2e`)
 

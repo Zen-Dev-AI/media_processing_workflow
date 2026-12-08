@@ -1,0 +1,46 @@
+import { useQuery } from '@tanstack/react-query';
+import { createFileRoute } from '@tanstack/react-router';
+import { jobsQueryOptions } from '~/api/jobs';
+import { JobTable } from './components/job-table';
+
+export const Route = createFileRoute('/jobs/')({
+  component: JobsPage,
+});
+
+function JobsPage() {
+  const jobsQuery = useQuery(jobsQueryOptions());
+
+  return (
+    <section className="flex flex-col gap-6">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Jobs</h1>
+        <p className="text-sm text-muted-foreground">
+          Processing jobs and their status. This list refreshes automatically.
+        </p>
+      </div>
+
+      {jobsQuery.isPending && (
+        <p className="text-sm text-muted-foreground">Loading jobs...</p>
+      )}
+
+      {jobsQuery.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {jobsQuery.error.message}
+        </p>
+      )}
+
+      {jobsQuery.data?.length === 0 && (
+        <p
+          data-testid="empty-jobs"
+          className="text-center text-sm text-muted-foreground"
+        >
+          No jobs yet. Jobs started through the API appear here.
+        </p>
+      )}
+
+      {jobsQuery.data && jobsQuery.data.length > 0 && (
+        <JobTable jobs={jobsQuery.data} />
+      )}
+    </section>
+  );
+}

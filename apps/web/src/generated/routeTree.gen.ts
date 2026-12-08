@@ -10,11 +10,17 @@
 
 import { Route as rootRouteImport } from './../pages/__root'
 import { Route as homeIndexRouteImport } from './../pages/(home)/index'
+import { Route as JobsIndexRouteImport } from './../pages/jobs/index'
 import { Route as TodosIndexRouteImport } from './../pages/todos/index'
 
 const homeIndexRoute = homeIndexRouteImport.update({
   id: '/(home)/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JobsIndexRoute = JobsIndexRouteImport.update({
+  id: '/jobs/',
+  path: '/jobs/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TodosIndexRoute = TodosIndexRouteImport.update({
@@ -25,27 +31,31 @@ const TodosIndexRoute = TodosIndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof homeIndexRoute
+  '/jobs/': typeof JobsIndexRoute
   '/todos/': typeof TodosIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof homeIndexRoute
+  '/jobs': typeof JobsIndexRoute
   '/todos': typeof TodosIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/(home)/': typeof homeIndexRoute
+  '/jobs/': typeof JobsIndexRoute
   '/todos/': typeof TodosIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/todos/'
+  fullPaths: '/' | '/jobs/' | '/todos/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/todos'
-  id: '__root__' | '/(home)/' | '/todos/'
+  to: '/' | '/jobs' | '/todos'
+  id: '__root__' | '/(home)/' | '/jobs/' | '/todos/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   homeIndexRoute: typeof homeIndexRoute
+  JobsIndexRoute: typeof JobsIndexRoute
   TodosIndexRoute: typeof TodosIndexRoute
 }
 
@@ -56,6 +66,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof homeIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jobs/': {
+      id: '/jobs/'
+      path: '/jobs'
+      fullPath: '/jobs/'
+      preLoaderRoute: typeof JobsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/todos/': {
@@ -70,6 +87,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   homeIndexRoute: homeIndexRoute,
+  JobsIndexRoute: JobsIndexRoute,
   TodosIndexRoute: TodosIndexRoute,
 }
 export const routeTree = rootRouteImport
