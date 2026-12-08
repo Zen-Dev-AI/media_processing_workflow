@@ -16,6 +16,9 @@
     "clean": "node -e \"for (const d of ['dist', 'dist-dev']) require('node:fs').rmSync(d, { recursive: true, force: true })\""
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1186.0",
+    "@aws-sdk/client-sqs": "^3.1186.0",
+    "@aws-sdk/s3-presigned-post": "^3.1186.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",

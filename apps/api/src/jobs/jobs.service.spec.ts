@@ -1,24 +1,27 @@
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import { JobListResponseSchema, JobResponseSchema } from '@repo/contracts/jobs';
-import { eq, jobs as jobsTable } from '@repo/db';
+import type { MediaMetadata } from '@repo/contracts';
+import { JobListResponseSchema } from '@repo/contracts/jobs';
 import { createTestDb, type TestDb } from '@repo/db/testing';
-import { vi } from 'vitest';
-import type { JobWorkflowStarter } from './job-workflow.starter.js';
-import { getJob, insertJob } from './jobs.factory.js';
-import { JobsService, START_FAILED_MESSAGE } from './jobs.service.js';
+import { insertJob } from './jobs.factory.js';
+import { JobsService } from './jobs.service.js';
 
-// Real SQL on PGlite (design D13) with a fake workflow starter.
+const metadata: MediaMetadata = {
+  container: {
+    formatName: 'mov,mp4,m4a,3gp,3g2,mj2',
+    durationSeconds: 1,
+    bitRate: 84_832,
+  },
+  video: { codec: 'h264', width: 320, height: 240, frameRate: 25 },
+  audio: { codec: 'aac', channels: 1, sampleRate: 44_100 },
+};
+
+// Real SQL on PGlite (walking-skeleton design D13).
 describe('JobsService', () => {
   let testDb: TestDb;
-  const start = vi.fn<JobWorkflowStarter['start']>();
   let service: JobsService;
 
   beforeAll(async () => {
-    Logger.overrideLogger(false);
     testDb = await createTestDb();
-    service = new JobsService(testDb.db, {
-      start,
-    } as unknown as JobWorkflowStarter);
+    service = new JobsService(testDb.db);
   });
 
   afterAll(async () => {
@@ -26,59 +29,7 @@ describe('JobsService', () => {
   });
 
   beforeEach(async () => {
-    vi.clearAllMocks();
-    start.mockResolvedValue(undefined);
     await testDb.reset();
-  });
-
-  describe('create', () => {
-    it('records a queued job and starts its workflow with the scenario', async () => {
-      const { job } = await service.create({ scenario: 'fail' });
-
-      expect(JobResponseSchema.parse({ job })).toBeTruthy();
-      expect(job).toMatchObject({
-        status: 'queued',
-        errorMessage: null,
-        startedAt: null,
-        completedAt: null,
-      });
-      expect(start).toHaveBeenCalledWith({ jobId: job.id, scenario: 'fail' });
-      expect((await getJob(testDb.db, job.id)).status).toBe('queued');
-    });
-
-    it('marks the job failed and throws 503 when the workflow cannot start', async () => {
-      start.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-
-      await expect(service.create({ scenario: 'succeed' })).rejects.toThrow(
-        ServiceUnavailableException,
-      );
-
-      const { jobs } = await service.list();
-      expect(jobs).toHaveLength(1);
-      expect(jobs[0]).toMatchObject({
-        status: 'failed',
-        errorMessage: START_FAILED_MESSAGE,
-      });
-      expect(jobs[0]?.completedAt).not.toBeNull();
-    });
-
-    it('leaves a job the workflow already moved on untouched', async () => {
-      // Start call "timed out" but the run started and marked the job running.
-      start.mockImplementationOnce(async ({ jobId }) => {
-        await testDb.db
-          .update(jobsTable)
-          .set({ status: 'running' })
-          .where(eq(jobsTable.id, jobId));
-        throw new Error('deadline exceeded');
-      });
-
-      await expect(service.create({ scenario: 'succeed' })).rejects.toThrow(
-        ServiceUnavailableException,
-      );
-
-      const { jobs } = await service.list();
-      expect(jobs[0]?.status).toBe('running');
-    });
   });
 
   describe('list', () => {
@@ -92,7 +43,7 @@ describe('JobsService', () => {
       });
       const newer = await insertJob(testDb.db, {
         status: 'failed',
-        errorMessage: 'Simulated processing failure',
+        errorMessage: 'Unsupported media: no audio or video stream found',
         createdAt: new Date('2026-01-02T00:00:00.000Z'),
         startedAt: new Date('2026-01-02T00:00:01.000Z'),
         completedAt: new Date('2026-01-02T00:00:05.000Z'),
@@ -104,7 +55,7 @@ describe('JobsService', () => {
       expect(result.jobs.map((j) => j.id)).toEqual([newer.id, older.id]);
       expect(result.jobs[0]).toMatchObject({
         status: 'failed',
-        errorMessage: 'Simulated processing failure',
+        errorMessage: 'Unsupported media: no audio or video stream found',
         createdAt: '2026-01-02T00:00:00.000Z',
         startedAt: '2026-01-02T00:00:01.000Z',
         completedAt: '2026-01-02T00:00:05.000Z',
@@ -114,6 +65,39 @@ describe('JobsService', () => {
         startedAt: null,
         completedAt: null,
       });
+    });
+
+    it('includes the source file but not its storage key', async () => {
+      await insertJob(testDb.db, {
+        sourceFilename: 'my clip ü.mp4',
+        sourceSizeBytes: 524_288_000,
+        sourceContentType: 'video/quicktime',
+      });
+
+      const [job] = (await service.list()).jobs;
+
+      expect(job?.source).toEqual({
+        filename: 'my clip ü.mp4',
+        sizeBytes: 524_288_000,
+        contentType: 'video/quicktime',
+      });
+      expect(JSON.stringify(job)).not.toContain('jobs/');
+    });
+
+    it('returns metadata once set, null before', async () => {
+      const pending = await insertJob(testDb.db, {
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      });
+      const done = await insertJob(testDb.db, {
+        status: 'succeeded',
+        mediaMetadata: metadata,
+        createdAt: new Date('2026-01-02T00:00:00.000Z'),
+      });
+
+      const { jobs } = await service.list();
+
+      expect(jobs.find((j) => j.id === done.id)?.metadata).toEqual(metadata);
+      expect(jobs.find((j) => j.id === pending.id)?.metadata).toBeNull();
     });
   });
 });

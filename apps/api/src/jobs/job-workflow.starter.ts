@@ -5,17 +5,20 @@ import {
   type ProcessJobInput,
   ProcessJobInputSchema,
 } from '@repo/contracts/jobs';
-import { Client } from '@temporalio/client';
+import {
+  Client,
+  WorkflowExecutionAlreadyStartedError,
+} from '@temporalio/client';
 import type { EnvConfig } from '../config/env.schema.js';
 import { TEMPORAL_CLIENT } from '../temporal/temporal.module.js';
 
-/** How long POST /jobs waits for Temporal to accept the workflow start. */
+/** How long a start waits for Temporal before it counts as failed. */
 export const START_DEADLINE_MS = 5_000;
 
 /**
- * Starts the `processJob` workflow for a job (design D5). A seam between
- * JobsService and Temporal so the service can be unit tested with a fake
- * (design D2); not a provider abstraction.
+ * Starts the `processJob` workflow for a job (walking-skeleton design D5). A
+ * seam between the ingestion consumer and Temporal so it can be unit tested
+ * with a fake; not a provider abstraction.
  */
 @Injectable()
 export class JobWorkflowStarter {
@@ -24,24 +27,36 @@ export class JobWorkflowStarter {
     private readonly config: ConfigService<EnvConfig, true>,
   ) {}
 
+  /**
+   * Starts the job's workflow. A run that already exists for the job counts
+   * as success: upload events can be delivered more than once
+   * (add-media-upload-ingestion design D7).
+   */
   async start(input: ProcessJobInput): Promise<void> {
     // Validate here: workflow code stays free of Zod (design D5).
     const args = ProcessJobInputSchema.parse(input);
 
     // Without a deadline the client's gRPC retry (10 attempts, backoff up to
-    // 5s) keeps POST /jobs waiting ~20s when Temporal is down.
-    await this.client.connection.withDeadline(
-      Date.now() + START_DEADLINE_MS,
-      () =>
-        this.client.workflow.start(PROCESS_JOB_WORKFLOW, {
-          args: [args],
-          taskQueue: this.config.get('TEMPORAL_TASK_QUEUE', { infer: true }),
-          // Workflow ID = job id, and never a second run for the same job:
-          // fail if a run is in progress, reject reuse of a closed run's ID.
-          workflowId: args.jobId,
-          workflowIdConflictPolicy: 'FAIL',
-          workflowIdReusePolicy: 'REJECT_DUPLICATE',
-        }),
-    );
+    // 5s) blocks the event consumer ~20s per attempt when Temporal is down.
+    try {
+      await this.client.connection.withDeadline(
+        Date.now() + START_DEADLINE_MS,
+        () =>
+          this.client.workflow.start(PROCESS_JOB_WORKFLOW, {
+            args: [args],
+            taskQueue: this.config.get('TEMPORAL_TASK_QUEUE', { infer: true }),
+            // Workflow ID = job id, and never a second run for the same job:
+            // fail if a run is in progress, reject reuse of a closed run's ID.
+            workflowId: args.jobId,
+            workflowIdConflictPolicy: 'FAIL',
+            workflowIdReusePolicy: 'REJECT_DUPLICATE',
+          }),
+      );
+    } catch (err) {
+      if (err instanceof WorkflowExecutionAlreadyStartedError) {
+        return;
+      }
+      throw err;
+    }
   }
 }

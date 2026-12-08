@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import type { JobStatus } from '@repo/contracts/jobs';
+import { sourceKey } from '@repo/contracts/uploads';
 import { type Database, eq, type JobRecord, jobs } from '@repo/db';
 
 /** Inserts a job directly in the given state, as a test precondition. */
@@ -6,7 +8,18 @@ export async function insertJob(
   db: Database,
   overrides: Partial<typeof jobs.$inferInsert> & { status?: JobStatus } = {},
 ): Promise<JobRecord> {
-  const [job] = await db.insert(jobs).values(overrides).returning();
+  const id = overrides.id ?? randomUUID();
+  const [job] = await db
+    .insert(jobs)
+    .values({
+      id,
+      sourceKey: sourceKey(id),
+      sourceFilename: 'clip.mp4',
+      sourceSizeBytes: 10_604,
+      sourceContentType: 'video/mp4',
+      ...overrides,
+    })
+    .returning();
   if (!job) {
     throw new Error('insertJob: insert returned no row');
   }

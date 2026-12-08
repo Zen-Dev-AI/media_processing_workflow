@@ -109,7 +109,7 @@ Each app gets only what it needs: the API never reads or moves media, and the wo
 
 - `AWS_ENDPOINT_URL=http://localhost:4566` plus `S3_FORCE_PATH_STYLE=true` locally.
 - Both unset on AWS.
-- Credentials come from the SDK's default provider chain: `AWS_ACCESS_KEY_ID=test` / `AWS_SECRET_ACCESS_KEY=test` locally (LocalStack accepts any values, so these are not secrets), and the task role on AWS.
+- Credentials: `AWS_ACCESS_KEY_ID=test` / `AWS_SECRET_ACCESS_KEY=test` locally (LocalStack accepts any values, so these are not secrets), and the task role on AWS. The apps declare both keys as optional env variables and pass them to the clients explicitly when set. Nest's `ConfigModule` only exposes variables the Zod schema validates, so the SDK's default provider chain would not find them in `process.env` (found while building task 4.2). With the keys unset, the default provider chain applies.
 
 A second, filesystem-based implementation was rejected. It could not sign POST policies or emit events, so it would test none of what matters here. `FfprobeMediaProbe` is also the AWS implementation, since the worker's future container image ships FFmpeg.
 
@@ -151,6 +151,11 @@ The response is `{ jobId, upload: { url, fields }, expiresAt }`. The browser pos
 - `s3:TestEvent` messages (sent when the notification is configured) and unparseable bodies are logged and deleted.
 - The handler returns `"done"` (delete the message) or `"retry"` (leave it: it becomes visible again after the 30 s visibility timeout).
 - `INGESTION_ENABLED` (default `true`) lets the API run without polling, for example in API unit tests.
+- **Shutdown order:** Nest calls every `onModuleDestroy` hook before any `onApplicationShutdown` hook, and orders hooks of the same kind by module depth.
+  - The consumer stops in `onModuleDestroy`. It aborts the long poll and finishes the message in progress.
+  - The Postgres, Temporal and AWS connections close in `onApplicationShutdown`, so a message being handled never loses its connections.
+  - The API's `DatabaseModule` and `TemporalModule` moved from `onModuleDestroy` to `onApplicationShutdown` for this.
+  - A graceful shutdown during a long poll takes a few milliseconds (verified in task 4.6).
 
 **Why in the API:** job creation stays in one place next to `JobsService`, and the worker stays a pure Temporal worker. S3 is the producer, the API consumes upload events and produces workflow starts, and the worker consumes workflow tasks. See the explore discussion summarized in proposal.md.
 
@@ -376,17 +381,17 @@ Record the LocalStack version used and the results here, as with archived D7.
 
 **Spike result (2026-12-08): all checks pass with `localstack/localstack:2026.11.2`, `@aws-sdk/*` 3.1186.0 and ffprobe 9.1.**
 
-| Check | Result |
-|---|---|
-| Valid signed POST (D5 conditions) | `204`; the object is stored at `uploads/<jobId>` |
-| `Content-Type` field different from the policy | `403 AccessDenied` |
-| File larger than the declared size | `400 EntityTooLarge` |
-| Permission used after it expired | `403 AccessDenied` |
-| `key` field changed to another id | `403 AccessDenied` |
-| Event on SQS | one message per accepted upload, none for rejected ones; `eventName` is `ObjectCreated:Post`; `s3.bucket.name`, `s3.object.key` and `s3.object.size` as expected; `ApproximateReceiveCount` is returned |
-| `s3:TestEvent` | sent to the queue when the notification is configured, so the consumer must ignore it (as D6 plans) |
-| HEAD | returns `ContentLength`, `ContentType` and `Metadata["original-filename"]` (URL-encoded as sent, e.g. `my%20clip%20%C3%BC.mp4`) |
-| ffprobe on a signed GET URL | reads both streams through `http://localhost:4566/...` with `-protocol_whitelist http,https,tcp,tls` |
+| Check                                          | Result                                                                                                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Valid signed POST (D5 conditions)              | `204`; the object is stored at `uploads/<jobId>`                                                                                                                                                        |
+| `Content-Type` field different from the policy | `403 AccessDenied`                                                                                                                                                                                      |
+| File larger than the declared size             | `400 EntityTooLarge`                                                                                                                                                                                    |
+| Permission used after it expired               | `403 AccessDenied`                                                                                                                                                                                      |
+| `key` field changed to another id              | `403 AccessDenied`                                                                                                                                                                                      |
+| Event on SQS                                   | one message per accepted upload, none for rejected ones; `eventName` is `ObjectCreated:Post`; `s3.bucket.name`, `s3.object.key` and `s3.object.size` as expected; `ApproximateReceiveCount` is returned |
+| `s3:TestEvent`                                 | sent to the queue when the notification is configured, so the consumer must ignore it (as D6 plans)                                                                                                     |
+| HEAD                                           | returns `ContentLength`, `ContentType` and `Metadata["original-filename"]` (URL-encoded as sent, e.g. `my%20clip%20%C3%BC.mp4`)                                                                         |
+| ffprobe on a signed GET URL                    | reads both streams through `http://localhost:4566/...` with `-protocol_whitelist http,https,tcp,tls`                                                                                                    |
 
 Findings that changed the setup:
 

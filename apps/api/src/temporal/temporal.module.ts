@@ -1,4 +1,4 @@
-import { Inject, Module, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client, Connection } from '@temporalio/client';
 import type { EnvConfig } from '../config/env.schema.js';
@@ -8,8 +8,8 @@ export const TEMPORAL_CLIENT = Symbol('TEMPORAL_CLIENT');
 /**
  * Provides a Temporal client whose connection is opened on first use, not at
  * startup (design D12). The API therefore starts, and `GET /jobs` keeps
- * working, while Temporal is down; starting a workflow then fails and the job
- * is marked failed (spec: "Job fails when processing cannot be started").
+ * working, while Temporal is down; starting a workflow then fails and the
+ * upload event is retried (add-media-upload-ingestion design D7).
  */
 @Module({
   providers: [
@@ -27,10 +27,12 @@ export const TEMPORAL_CLIENT = Symbol('TEMPORAL_CLIENT');
   ],
   exports: [TEMPORAL_CLIENT],
 })
-export class TemporalModule implements OnModuleDestroy {
+export class TemporalModule implements OnApplicationShutdown {
   constructor(@Inject(TEMPORAL_CLIENT) private readonly client: Client) {}
 
-  async onModuleDestroy(): Promise<void> {
+  // Closed after every onModuleDestroy hook, so the upload event consumer
+  // can finish a workflow start before the connection goes away.
+  async onApplicationShutdown(): Promise<void> {
     await this.client.connection.close();
   }
 }

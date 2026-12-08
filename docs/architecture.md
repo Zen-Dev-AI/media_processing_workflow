@@ -15,8 +15,10 @@ All workspaces use ESM (`"type": "module"`) and link internal packages via pnpm'
 │   ├── contracts/           # @repo/contracts — Zod v4 schemas & inferred TS types
 │   ├── db/                  # @repo/db — Drizzle ORM schema, client, migrations
 │   └── typescript-config/   # @repo/typescript-config — Shared tsconfig presets
+├── docker/localstack/       # LocalStack init script: buckets, queues, S3 event notifications
 ├── docs/                    # Project documentation
-├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server
+├── test-fixtures/media/     # Tiny generated media files for worker tests and e2e
+├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server + LocalStack (S3, SQS)
 ├── pnpm-workspace.yaml      # pnpm workspace & native addon build allowlist
 └── turbo.json               # Turborepo task pipeline
 ```
@@ -42,6 +44,49 @@ flowchart TD
 3. **`@repo/api`, `@repo/worker` and `@repo/e2e`** may import both `@repo/contracts` and `@repo/db`.
 4. **Explicit `.js` extensions on relative imports** are required in all `NodeNext` workspaces (`packages/contracts`, `packages/db`, `apps/api`, `apps/worker`, `apps/e2e`).
 5. **Temporal workflow code (`apps/worker/src/workflows/`) imports only `@temporalio/workflow` and type-only imports.** See below.
+6. **External services sit behind interfaces** bound to a DI token (storage, upload events, media probing). Services and activities depend on the interface, never on the AWS SDK or a CLI directly. See [Media ingestion](#media-ingestion-event-driven).
+
+## Media Ingestion (Event-Driven)
+
+Jobs are not created by an API call. A browser uploads a file straight to object storage, and the finished upload creates the job through an event. Each hop is a producer and a consumer joined by a queue:
+
+```text
+   PRODUCER                     QUEUE                         CONSUMER
+   --------                     -----                         --------
+   browser                      (none: one HTTP call)         api  POST /uploads
+     reserves a job id and gets a signed POST policy for ingest/uploads/<jobId>
+
+   browser  --signed POST-->    S3 bucket "ingest"
+                                  (landing; objects expire after 1 day)
+
+   S3 "ingest"                  SQS "ingest-events"           api  IngestionModule
+     s3:ObjectCreated:*           (DLQ after 10 receives)       - HEAD the upload
+                                                                - insert job ... ON CONFLICT DO NOTHING
+                                                                - start processJob (workflow ID = job id)
+
+   api                          Temporal task queue           worker  processJob
+     starts the workflow          "media-processing"            markRunning -> promoteSource
+                                                                -> probeMedia -> markSucceeded
+                                                                (copies to S3 "media", ffprobe on a signed URL)
+
+   worker activities  --guarded UPDATEs-->  Postgres "jobs"  <--  api GET /jobs  <--  browser (polls every 2 s)
+```
+
+- **At-least-once delivery.** SQS can deliver an event more than once, so creating a job is idempotent (the job id comes from the object key), and Temporal rejects a second run with the same workflow ID.
+- **Retries go through the queue.** If the workflow cannot be started, the consumer leaves the message on the queue; SQS delivers it again after the visibility timeout. After `INGESTION_MAX_START_ATTEMPTS` deliveries the job is marked `failed` (`Could not start processing`).
+- **Two buckets.** `ingest` is a landing zone that cleans itself up; the workflow's first step promotes the file into `media`, which keeps it.
+- **Same code locally and on AWS.** LocalStack provides S3 and SQS locally; only the endpoint and credentials in env config differ.
+
+| Interface                                          | App    | Implementation (LocalStack and AWS) |
+| -------------------------------------------------- | ------ | ----------------------------------- |
+| `UploadStorage` (sign uploads, HEAD finished ones) | api    | `S3UploadStorage`                   |
+| `UploadEventSource` (deliver upload events)        | api    | `SqsUploadEventSource`              |
+| `MediaStorage` (promote a source, signed read URL) | worker | `S3MediaStorage`                    |
+| `MediaProbe` (read media metadata)                 | worker | `FfprobeMediaProbe`                 |
+
+### Shutdown order
+
+Nest calls every `onModuleDestroy` hook before any `onApplicationShutdown` hook. Long-running work (the SQS consumer) stops in `onModuleDestroy`, and connections (Postgres, Temporal, AWS clients) close in `onApplicationShutdown`, so in-flight work never loses its connections.
 
 ## Temporal Worker (`apps/worker`)
 
