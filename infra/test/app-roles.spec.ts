@@ -3,6 +3,7 @@ import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { Queue } from 'aws-cdk-lib/aws-sqs';
 
 import { ApiRole, WorkerRole } from '../lib/constructs/app-roles.js';
+import { JOB_OUTPUTS_PATTERN } from '../lib/constructs/prefixes.js';
 import {
   arnOf,
   logicalId,
@@ -16,7 +17,13 @@ function synth() {
   const ingestBucket = new Bucket(stack, 'IngestBucket');
   const mediaBucket = new Bucket(stack, 'MediaBucket');
   const ingestQueue = new Queue(stack, 'IngestQueue');
-  const apiRole = new ApiRole(stack, 'ApiRole', { ingestBucket, ingestQueue });
+  const ingestDeadLetterQueue = new Queue(stack, 'IngestDlq');
+  const apiRole = new ApiRole(stack, 'ApiRole', {
+    ingestBucket,
+    ingestQueue,
+    ingestDeadLetterQueue,
+    mediaBucket,
+  });
   const workerRole = new WorkerRole(stack, 'WorkerRole', {
     ingestBucket,
     mediaBucket,
@@ -25,6 +32,7 @@ function synth() {
     ingestBucket,
     mediaBucket,
     ingestQueue,
+    ingestDeadLetterQueue,
     apiRole,
     workerRole,
     template: Template.fromStack(stack),
@@ -44,8 +52,15 @@ function listUnderPrefix(sid: string, bucket: Bucket, prefix: string) {
 // Pinned exactly: widening a statement (an extra action, a `*` resource, a
 // dropped condition) must show up as a failing test.
 describe('ApiRole', () => {
-  it('may only sign and inspect uploads, and receive upload events', () => {
-    const { apiRole, ingestBucket, ingestQueue, template } = synth();
+  it('may only sign and inspect uploads, receive upload events, read outputs and redrive set-aside events', () => {
+    const {
+      apiRole,
+      ingestBucket,
+      ingestQueue,
+      ingestDeadLetterQueue,
+      mediaBucket,
+      template,
+    } = synth();
 
     expect(resourceOf(template, apiRole).Properties['Policies']).toEqual([
       {
@@ -66,11 +81,62 @@ describe('ApiRole', () => {
               Action: ['sqs:ReceiveMessage', 'sqs:DeleteMessage'],
               Resource: arnOf(ingestQueue),
             },
+            {
+              Sid: 'ReadJobOutputs',
+              Effect: 'Allow',
+              Action: 's3:GetObject',
+              Resource: objectsArnOf(mediaBucket, 'jobs/*/outputs/*'),
+            },
+            {
+              Sid: 'InspectAndRedriveSetAsideEvents',
+              Effect: 'Allow',
+              Action: [
+                'sqs:ReceiveMessage',
+                'sqs:DeleteMessage',
+                'sqs:GetQueueAttributes',
+                'sqs:StartMessageMoveTask',
+                'sqs:ListMessageMoveTasks',
+              ],
+              Resource: arnOf(ingestDeadLetterQueue),
+            },
+            {
+              Sid: 'ReturnSetAsideEvents',
+              Effect: 'Allow',
+              Action: 'sqs:SendMessage',
+              Resource: arnOf(ingestQueue),
+            },
           ],
         },
       },
     ]);
   });
+});
+
+// IAM resource wildcards: `*` matches any run of characters, `/` included.
+function iamPatternMatches(pattern: string, key: string): boolean {
+  const regex = pattern
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*');
+  return new RegExp(`^${regex}$`).test(key);
+}
+
+describe('the API job outputs pattern', () => {
+  const JOB = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
+
+  it.each([
+    `jobs/${JOB}/outputs/thumbnail.jpg`,
+    `jobs/${JOB}/outputs/hls/360p/segment_00000.ts`,
+  ])('covers %s', (key) => {
+    expect(iamPatternMatches(JOB_OUTPUTS_PATTERN, key)).toBe(true);
+  });
+
+  it.each([`jobs/${JOB}/source`, `uploads/${JOB}`, `jobs/${JOB}/outputs`])(
+    'does not cover %s',
+    (key) => {
+      expect(iamPatternMatches(JOB_OUTPUTS_PATTERN, key)).toBe(false);
+    },
+  );
 });
 
 describe('WorkerRole', () => {

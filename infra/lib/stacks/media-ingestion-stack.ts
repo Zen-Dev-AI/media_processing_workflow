@@ -1,4 +1,5 @@
 import { CfnOutput, Stack, type StackProps } from 'aws-cdk-lib';
+import { HttpMethods } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 import type { StageName } from '../config/stages.js';
@@ -8,7 +9,10 @@ import { UploadIngestion } from '../constructs/upload-ingestion.js';
 
 export interface MediaIngestionStackProps extends StackProps {
   readonly stage: StageName;
-  /** The only browser origin allowed to post uploads to the landing bucket. */
+  /**
+   * The only browser origin allowed to post uploads to the landing bucket
+   * and to fetch HLS segments from the long-term bucket.
+   */
   readonly webOrigin: string;
 }
 
@@ -28,11 +32,24 @@ export class MediaIngestionStack extends Stack {
     this.ingest = new UploadIngestion(this, 'Ingest', {
       webOrigin: props.webOrigin,
     });
-    this.mediaBucket = new PrivateBucket(this, 'MediaBucket');
+    // hls.js fetches segments with XHR, which needs CORS; <img>, <video> and
+    // <audio> do not (add-processing-pipeline design D7, D12).
+    this.mediaBucket = new PrivateBucket(this, 'MediaBucket', {
+      cors: [
+        {
+          allowedOrigins: [props.webOrigin],
+          allowedMethods: [HttpMethods.GET, HttpMethods.HEAD],
+          allowedHeaders: ['Range'],
+          maxAge: 3000,
+        },
+      ],
+    });
 
     this.apiRole = new ApiRole(this, 'ApiRole', {
       ingestBucket: this.ingest.bucket,
       ingestQueue: this.ingest.queue,
+      ingestDeadLetterQueue: this.ingest.deadLetterQueue,
+      mediaBucket: this.mediaBucket,
     });
     this.workerRole = new WorkerRole(this, 'WorkerRole', {
       ingestBucket: this.ingest.bucket,

@@ -47,7 +47,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 4. Infrastructure
 
-- [ ] 4.1 In `infra`, add:
+- [x] 4.1 In `infra`, add:
   - the ApiRole statements `ReadJobOutputs` (`s3:GetObject` on `jobs/*/outputs/*` in the media bucket), `InspectAndRedriveSetAsideEvents` and `ReturnSetAsideEvents`, with the minimal SQS actions found in 1.1 (D7, D11);
   - the media bucket CORS rule (`GET`, `HEAD` from the stage's web origin, allowed header `Range`).
 

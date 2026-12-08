@@ -33,12 +33,21 @@ describe.each(STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
     template.resourceCountIs('Custom::S3AutoDeleteObjects', 2);
   });
 
-  it('gives MediaBucket no lifecycle rules and no CORS', () => {
+  it("gives MediaBucket no lifecycle rules, and lets only the stage's web origin read it", () => {
     const { stack, template } = synth(stage);
     const { Properties } = resourceOf(template, stack.mediaBucket);
 
     expect(Properties['LifecycleConfiguration']).toBeUndefined();
-    expect(Properties['CorsConfiguration']).toBeUndefined();
+    expect(Properties['CorsConfiguration']).toEqual({
+      CorsRules: [
+        {
+          AllowedOrigins: [STAGES[stage].webOrigin],
+          AllowedMethods: ['GET', 'HEAD'],
+          AllowedHeaders: ['Range'],
+          MaxAge: 3000,
+        },
+      ],
+    });
   });
 
   it("points each role at this stage's own resources", () => {
@@ -55,6 +64,9 @@ describe.each(STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
     expect(resourcesOf(stack.apiRole)).toEqual([
       objectsArnOf(stack.ingest.bucket, 'uploads/*'),
       arnOf(stack.ingest.bucket),
+      arnOf(stack.ingest.queue),
+      objectsArnOf(stack.mediaBucket, 'jobs/*/outputs/*'),
+      arnOf(stack.ingest.deadLetterQueue),
       arnOf(stack.ingest.queue),
     ]);
     expect(resourcesOf(stack.workerRole)).toEqual([

@@ -9,7 +9,11 @@ import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import type { IQueue } from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-import { JOBS_PREFIX, UPLOADS_PREFIX } from './prefixes.js';
+import {
+  JOB_OUTPUTS_PATTERN,
+  JOBS_PREFIX,
+  UPLOADS_PREFIX,
+} from './prefixes.js';
 
 /*
  * One role per app, each allowed only the S3 and SQS actions its app performs.
@@ -23,13 +27,17 @@ import { JOBS_PREFIX, UPLOADS_PREFIX } from './prefixes.js';
 export interface ApiRoleProps {
   readonly ingestBucket: IBucket;
   readonly ingestQueue: IQueue;
+  /** Where upload events go after failing on every attempt. */
+  readonly ingestDeadLetterQueue: IQueue;
+  readonly mediaBucket: IBucket;
 }
 
 export class ApiRole extends Role {
   constructor(scope: Construct, id: string, props: ApiRoleProps) {
     super(scope, id, {
       assumedBy: new AccountRootPrincipal(),
-      description: 'Media API: sign uploads and receive upload events',
+      description:
+        'Media API: sign uploads, receive upload events, read job outputs and redrive set-aside events',
       inlinePolicies: {
         access: new PolicyDocument({
           statements: [
@@ -48,6 +56,34 @@ export class ApiRole extends Role {
             allow(
               'ReceiveUploadEvents',
               ['sqs:ReceiveMessage', 'sqs:DeleteMessage'],
+              [props.ingestQueue.queueArn],
+            ),
+            // Sign read links to outputs and read HLS playlists. Sources
+            // (jobs/<id>/source) stay out of reach, and the API never writes.
+            allow(
+              'ReadJobOutputs',
+              ['s3:GetObject'],
+              [props.mediaBucket.arnForObjects(JOB_OUTPUTS_PATTERN)],
+            ),
+            // List set-aside events without removing them (receive with a
+            // zero visibility timeout), count them, and move them back.
+            // StartMessageMoveTask runs as the caller, so the caller needs
+            // receive and delete on the source and send on the destination
+            // (design D11).
+            allow(
+              'InspectAndRedriveSetAsideEvents',
+              [
+                'sqs:ReceiveMessage',
+                'sqs:DeleteMessage',
+                'sqs:GetQueueAttributes',
+                'sqs:StartMessageMoveTask',
+                'sqs:ListMessageMoveTasks',
+              ],
+              [props.ingestDeadLetterQueue.queueArn],
+            ),
+            allow(
+              'ReturnSetAsideEvents',
+              ['sqs:SendMessage'],
               [props.ingestQueue.queueArn],
             ),
           ],
