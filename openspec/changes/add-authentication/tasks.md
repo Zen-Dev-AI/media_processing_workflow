@@ -14,7 +14,7 @@ The order follows the vertical slice (contracts, db, api, web, e2e), after a spi
 
 ## 3. Contracts
 
-- [ ] 3.1 Add `packages/contracts/src/auth.ts`: sign-up and sign-in request schemas (email normalized by trim and lowercase, password 8 to 128 characters), the token response (`accessToken`, `expiresIn`, `user`), and the current-user schema (`id`, `email`); export them from the package. Add unit tests for valid input, normalization, and each rejected case (bad email, 7 and 129 character passwords); verify `pnpm --filter @repo/contracts test` passes
+- [x] 3.1 Add `packages/contracts/src/auth.ts`: sign-up and sign-in request schemas (email normalized by trim and lowercase, password 8 to 128 characters), the token response (`accessToken`, `expiresIn`, `user`), and the current-user schema (`id`, `email`); export them from the package. Add unit tests for valid input, normalization, and each rejected case (bad email, 7 and 129 character passwords); verify `pnpm --filter @repo/contracts test` passes
 
 ## 4. Database
 
