@@ -50,7 +50,7 @@ The API issues HS256 access tokens through the module's `accessToken` option: 15
 
 ### D3. Rotating refresh tokens, kept in Postgres
 
-`TokenService.issue()` starts a refresh-token family at sign-in and sign-up; `refresh()` spends a token and returns its successor and a new access token; a spent token coming back revokes the family; `revoke()` ends it at sign-out. The family lives at most 7 days from sign-in (specs: "Sign-ins expire"). Tokens are opaque and stored as hashes.
+`TokenService.issue()` starts a refresh-token family at sign-in and sign-up; `refresh()` spends a token and returns its successor and a new access token; a spent token coming back revokes the family; `revoke()` ends it at sign-out. The family lives at most 7 days from sign-in (specs: "Sign-ins expire"): `refreshToken: { ttl: '7d', absoluteTtl: '7d' }` (D11.2). Tokens are opaque and stored as hashes.
 
 A `DrizzleRefreshTokenStore` in the API implements the package's `RefreshTokenStore` against a `refresh_tokens` table (columns as in the package's Drizzle example: id, family id, user id, created/expires/family-expires/used timestamps, revoked flag, claims), registered with `AuthenticationStorage.registerSource({ refreshTokens })`. Every once-only decision (spend, revoke) is a single conditional `UPDATE ... RETURNING`, so it holds with several API instances.
 
@@ -72,13 +72,13 @@ The package returns the refresh token in the response body. Our auth controller 
 
  every 200/201 above:  Set-Cookie: __Secure-media-refresh=<token>;
                        HttpOnly; Secure; SameSite=Strict; Path=/auth/token;
-                       Max-Age=<seconds until the family expires>
+                       Max-Age=<REFRESH_TOKEN_TTL in seconds>
 ```
 
 - **`Path=/auth/token`** keeps the cookie off `GET /jobs` and every other call (specs: "Other API calls do not carry it"). It also rules out the `__Host-` prefix, which requires `Path=/`; `__Secure-` still guarantees the cookie was set over a secure connection.
 - **`SameSite=Strict`**: the web app and API are same-site, so nothing legitimate is lost.
 - **`Secure` on `http://localhost`:** Chromium and Firefox treat localhost as a secure origin. A `COOKIE_SECURE` setting (default true) exists for LAN testing over plain HTTP, mirroring the package's own `cookie.secure` option.
-- **Reading the cookie:** Express does not parse cookies. The spike (D11) checks whether the package exposes a cookie helper; otherwise `cookie-parser` is added.
+- **Reading the cookie:** Express does not parse cookies and the package exports no helper (D11), so the API adds `cookie-parser`.
 - **The web app calls only the auth endpoints with `credentials: 'include'`**, so no other request even asks the browser for cookies.
 - **Alternatives:**
   - (a) Both tokens in `localStorage`. Survives reloads with no cookie handling, but any injected script can read a 7-day credential.
@@ -156,6 +156,16 @@ Before building, a throwaway spike in the API checks against this repo's setup:
 
 Results go into this design (as in the previous change's D12). If the package fails 1, stop and revisit D1 with the user.
 
+**Spike results (task 1.1, 2026-12-08, `@nestjs/authentication` 1.0.0, NestJS 12.6.3, TypeScript 7.0.2):** all five checks passed.
+
+1. **Toolchain:** the package is ESM with an `exports` map (`.` and `./testing`); it imports under `NodeNext` and the API compiles with plain `tsc` 7 unchanged. Its global guard and `@Public()` work alongside the global `ZodValidationPipe`: a `nestjs-zod` DTO on the sign-up body gave the usual 400 with Zod issues. The module maps its own errors to 401 (`malformed authorization header`, `malformed token`, `Refresh token reused`, `Refresh token invalid`) with `WWW-Authenticate: Bearer realm="api"`; `PasswordHasher.verify(password, undefined)` returns false for unknown emails.
+   - **Zod 4 finding for the contracts:** `z.email().trim().toLowerCase()` validates _before_ trimming, so `" Ada@Example.com "` is rejected. Use `z.string().trim().toLowerCase().pipe(z.email())`.
+2. **Lifetimes:** `accessToken.ttl` (default `15m`) sets the JWT `exp`. Refresh tokens have two options: `refreshToken.ttl`, one token's lifetime (default `30d`), and `refreshToken.absoluteTtl`, the family's limit however often it rotates (default `90d`). Both are set to `7d`. `issue()` and `refresh()` return `{ accessToken, expiresIn, refreshToken }`; the family's expiry is not returned, so the cookie's `Max-Age` is the refresh `ttl` (7 days) and the server enforces the family limit. The JWT carries `iss`, `aud`, `sub`, `jti`, `amr`, `iat`, `exp` (HS256).
+3. **Cookie:** the package exports no cookie helper (only the `CookieAttributes` type), so the API adds `cookie-parser` to read it; Express's `res.cookie()` (with `@Res({ passthrough: true })`) writes it. In Playwright's Chromium, a page on another `localhost` port signed up with `credentials: 'include'`: `document.cookie` stayed empty, the cookie was stored as `__Secure-media-refresh`, `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/auth/token`, it reached refresh (200, then 200 again after rotation), was not sent to `/jobs`, and revoke (204) made the next refresh 401. Replaying a rotated token gave `Refresh token reused`, and the successor then got `Refresh token invalid` (the family was revoked).
+4. **CSRF:** `app.enableCsrfProtection({ trustedOrigins })` refused `Origin: https://evil.example` and an untrusted `http://localhost:4000` with 403, let the trusted web origin through, and let requests without `Origin` (curl, Playwright `request`) through. A request from `:3000` to `:3001` is `Sec-Fetch-Site: same-site`, not `same-origin`, so the web origin **must** be in `trustedOrigins`. A forged `no-cors` refresh from another site (`127.0.0.1`) left the token unused.
+5. **Store contract:** `authenticationStoreContract` (from `@nestjs/authentication/testing`) gives 5 `refreshTokens` cases with `concurrent: true`, and runs as Vitest `it()` cases. A raw-SQL store with conditional `UPDATE ... RETURNING` passed on both PGlite and the docker Postgres. A deliberately racy read-then-write `markRefreshTokenUsed()` failed the two concurrency cases on **both**, so PGlite does exercise the races that matter here (statements interleave at each `await`); unit tests on PGlite are enough.
+   - `apps/api` does not depend on `drizzle-orm` directly: the `refresh_tokens` table belongs in `@repo/db`'s schema, and the store uses the query helpers `@repo/db` re-exports.
+
 ## Failure modes
 
 | Situation                                     | What happens                                                                         | What the user sees                                  |
@@ -180,7 +190,7 @@ Nothing in jobs or ingestion is retried differently: an upload request without a
 - **[Sign-up reveals registered emails (409)]** → Accepted for open sign-up without email; the fix (always answer 201 and email the owner) needs an email sender.
 - **[Access tokens survive sign-out for up to 15 minutes]** → Short lifetime; a deny-list is not worth it at this scale.
 - **[`Secure` cookies on plain HTTP]** Safari/WebKit historically drop them on `http://localhost`. → The e2e suite uses Chromium; `COOKIE_SECURE=false` for other local setups; docs say so.
-- **[PGlite may not exercise the store's concurrency]** PGlite is single-connection, so `concurrent: true` may pass trivially. → The spike checks; if so, also run the contract once against the docker Postgres in the e2e global setup or a dedicated script.
+- **[PGlite may not exercise the store's concurrency]** Resolved by the spike (D11.5): a racy store fails the concurrency cases on PGlite as it does on Postgres.
 - **[E2E makes many requests from one IP]** → `THROTTLE_LIMIT` raised in the e2e API config; each test signs up a fresh email, so the per-account limit never trips except in its own test.
 
 ## Migration Plan
