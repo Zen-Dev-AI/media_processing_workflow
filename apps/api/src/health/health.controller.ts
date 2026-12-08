@@ -1,3 +1,4 @@
+import { Public } from '@nestjs/authentication';
 import {
   Controller,
   Get,
@@ -7,6 +8,8 @@ import {
 import { type Database, sql } from '@repo/db';
 import { DRIZZLE_DB } from '../db/database.module.js';
 
+/** Public: load balancers and uptime checks call it without a token. */
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(@Inject(DRIZZLE_DB) private readonly db: Database) {}

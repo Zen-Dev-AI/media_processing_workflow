@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
+import { AuthModule } from './auth/auth.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { type EnvConfig, validateEnv } from './config/env.schema.js';
 import { DatabaseModule } from './db/database.module.js';
@@ -59,6 +60,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
       },
     }),
     DatabaseModule,
+    AuthModule,
     HealthModule,
     IngestionModule,
     JobsModule,
