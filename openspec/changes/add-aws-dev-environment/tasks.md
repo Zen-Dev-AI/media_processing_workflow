@@ -40,8 +40,8 @@ This change has no contract or database work. It starts with the infrastructure 
 
 ## 7. Verification
 
-- [ ] 7.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test` (including the infra assertion tests), and verify all pass
-- [ ] 7.2 Run `pnpm infra:check-access dev`, `pnpm infra:check-access e2e` and `pnpm test:e2e` with `docker compose up -d --wait`, and verify all pass
+- [x] 7.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test` (including the infra assertion tests), and verify all pass
+- [x] 7.2 Run `pnpm infra:check-access dev`, `pnpm infra:check-access e2e` and `pnpm test:e2e` with `docker compose up -d --wait`, and verify all pass
 
 ## Workflow follow-up
 
