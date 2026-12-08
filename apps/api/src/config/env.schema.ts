@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+export const JWT_SECRET_MIN_BYTES = 32;
+
+/** A duration in the authentication package's format: `900s`, `15m`, `7d`. */
+const DurationSchema = z
+  .string()
+  .regex(/^\d+(ms|s|m|h|d|w)$/, 'Must be a duration such as 15m or 7d')
+  .transform(
+    (value) => value as `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w'}`,
+  );
+
 export const EnvSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
@@ -34,6 +44,27 @@ export const EnvSchema = z.object({
   INGESTION_ENABLED: z.stringbool().default(true),
   /** Deliveries of one upload event before its job is marked failed. */
   INGESTION_MAX_START_ATTEMPTS: z.coerce.number().int().min(1).default(5),
+
+  // Authentication (add-authentication D2, D3, D4, D8).
+  /** HS256 signing secret for access tokens; at least 32 bytes. */
+  JWT_SECRET: z
+    .string()
+    .refine(
+      (value) => Buffer.byteLength(value, 'utf8') >= JWT_SECRET_MIN_BYTES,
+      {
+        error: `Must be at least ${JWT_SECRET_MIN_BYTES} bytes`,
+      },
+    ),
+  JWT_ISSUER: z.string().min(1).default('media-api'),
+  JWT_AUDIENCE: z.string().min(1).default('media-web'),
+  /** Access-token lifetime, e.g. `15m`. */
+  ACCESS_TOKEN_TTL: DurationSchema.default('15m'),
+  /** Refresh-token and sign-in lifetime, e.g. `7d`; also the cookie's Max-Age. */
+  REFRESH_TOKEN_TTL: DurationSchema.default('7d'),
+  /** Set to false only for plain-HTTP hosts other than localhost. */
+  COOKIE_SECURE: z.stringbool().default(true),
+  /** Requests per minute per IP across the API. */
+  THROTTLE_LIMIT: z.coerce.number().int().min(1).default(600),
 });
 
 export type EnvConfig = z.infer<typeof EnvSchema>;
