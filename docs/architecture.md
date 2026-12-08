@@ -15,10 +15,10 @@ All workspaces use ESM (`"type": "module"`) and link internal packages via pnpm'
 │   ├── contracts/           # @repo/contracts — Zod v4 schemas & inferred TS types
 │   ├── db/                  # @repo/db — Drizzle ORM schema, client, migrations
 │   └── typescript-config/   # @repo/typescript-config — Shared tsconfig presets
-├── docker/localstack/       # LocalStack init script: buckets, queues, S3 event notifications
+├── infra/                   # @repo/infra — AWS CDK app: S3, SQS and app roles per stage (dev, e2e)
 ├── docs/                    # Project documentation
 ├── test-fixtures/media/     # Tiny generated media files for worker tests and e2e
-├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server + LocalStack (S3, SQS)
+├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server
 ├── pnpm-workspace.yaml      # pnpm workspace & native addon build allowlist
 └── turbo.json               # Turborepo task pipeline
 ```
@@ -54,35 +54,58 @@ Jobs are not created by an API call. A browser uploads a file straight to object
    PRODUCER                     QUEUE                         CONSUMER
    --------                     -----                         --------
    browser                      (none: one HTTP call)         api  POST /uploads
-     reserves a job id and gets a signed POST policy for ingest/uploads/<jobId>
+     reserves a job id and gets a signed POST policy for <ingest bucket>/uploads/<jobId>
+     (signed as ApiRole)
 
-   browser  --signed POST-->    S3 bucket "ingest"
+   browser  --signed POST-->    S3 ingest bucket (AWS stage)
                                   (landing; objects expire after 1 day)
 
-   S3 "ingest"                  SQS "ingest-events"           api  IngestionModule
+   S3 ingest bucket             SQS ingest queue              api  IngestionModule (ApiRole)
      s3:ObjectCreated:*           (DLQ after 10 receives)       - HEAD the upload
                                                                 - insert job ... ON CONFLICT DO NOTHING
                                                                 - start processJob (workflow ID = job id)
 
-   api                          Temporal task queue           worker  processJob
+   api                          Temporal task queue           worker  processJob (WorkerRole)
      starts the workflow          "media-processing"            markRunning -> promoteSource
-                                                                -> probeMedia -> markSucceeded
-                                                                (copies to S3 "media", ffprobe on a signed URL)
+     (local dev server)                                         -> probeMedia -> markSucceeded
+                                                                (copies to the media bucket, ffprobe on a signed URL)
 
    worker activities  --guarded UPDATEs-->  Postgres "jobs"  <--  api GET /jobs  <--  browser (polls every 2 s)
 ```
 
 - **At-least-once delivery.** SQS can deliver an event more than once, so creating a job is idempotent (the job id comes from the object key), and Temporal rejects a second run with the same workflow ID.
 - **Retries go through the queue.** If the workflow cannot be started, the consumer leaves the message on the queue; SQS delivers it again after the visibility timeout. After `INGESTION_MAX_START_ATTEMPTS` deliveries the job is marked `failed` (`Could not start processing`).
-- **Two buckets.** `ingest` is a landing zone that cleans itself up; the workflow's first step promotes the file into `media`, which keeps it.
-- **Same code locally and on AWS.** LocalStack provides S3 and SQS locally; only the endpoint and credentials in env config differ.
+- **Two buckets.** The ingest bucket is a landing zone that cleans itself up; the workflow's first step promotes the file into the media bucket, which keeps it.
+- **Real AWS in dev and e2e.** The apps run locally, but S3 and SQS come from an AWS stage (see below). The same code will run on a deployed stage; only env config differs.
 
-| Interface                                          | App    | Implementation (LocalStack and AWS) |
-| -------------------------------------------------- | ------ | ----------------------------------- |
-| `UploadStorage` (sign uploads, HEAD finished ones) | api    | `S3UploadStorage`                   |
-| `UploadEventSource` (deliver upload events)        | api    | `SqsUploadEventSource`              |
-| `MediaStorage` (promote a source, signed read URL) | worker | `S3MediaStorage`                    |
-| `MediaProbe` (read media metadata)                 | worker | `FfprobeMediaProbe`                 |
+| Interface                                          | App    | Implementation         | In unit tests                                      |
+| -------------------------------------------------- | ------ | ---------------------- | -------------------------------------------------- |
+| `UploadStorage` (sign uploads, HEAD finished ones) | api    | `S3UploadStorage`      | fake, or `S3Client` with stubbed `send`            |
+| `UploadEventSource` (deliver upload events)        | api    | `SqsUploadEventSource` | fake                                               |
+| `MediaStorage` (promote a source, signed read URL) | worker | `S3MediaStorage`       | `S3Client` with stubbed `send`                     |
+| `MediaProbe` (read media metadata)                 | worker | `FfprobeMediaProbe`    | recorded JSON, real ffprobe on a local HTTP server |
+
+### AWS stages (`infra/`)
+
+`@repo/infra` is a CDK app with one stack class, `MediaIngestionStack`, deployed once per stage: `MediaIngestion-dev` (web origin `http://localhost:3000`) and `MediaIngestion-e2e` (`http://localhost:3100`). Each stack holds:
+
+- the ingest bucket (private, TLS-only, CORS `POST` from the stage's web origin, uploads expire after a day), its event queue and a dead-letter queue;
+- the media bucket (private, TLS-only);
+- `ApiRole` and `WorkerRole`, each with an inline policy listing exactly what that app may do (the API signs and inspects `uploads/` and reads the queue; the worker reads and removes `uploads/` and writes and reads `jobs/`).
+
+Names are generated by CloudFormation and reach the apps as stack outputs (`infra/cdk-outputs.json`, git-ignored): `pnpm infra:env dev` writes them into the apps' `.env` files, and the e2e suite reads them directly. Everything is disposable: `pnpm infra:destroy <stage>` empties and deletes the buckets.
+
+The apps assume their role in code: the S3 and SQS clients use `fromTemporaryCredentials` with `AWS_ROLE_ARN`, chained from the developer's SSO profile (`AWS_PROFILE`). Without `AWS_ROLE_ARN` they use the default credential chain, which is how a deployed task will pick up its task role.
+
+```text
+infra/
+├── bin/app.ts                 # one MediaIngestionStack per stage
+├── lib/config/                # stage names and web origins
+├── lib/constructs/            # PrivateBucket, UploadIngestion, AppRoles, key prefixes
+├── lib/stacks/                # MediaIngestionStack: composes the constructs, emits outputs
+├── scripts/                   # deploy/destroy, env sync, live access check
+└── test/                      # template assertion tests (not co-located, CDK convention)
+```
 
 ### Shutdown order
 
@@ -101,7 +124,7 @@ apps/worker/src/
 ├── main.ts                         # Nest application context, shutdown hooks
 ├── worker.module.ts                # config, logger, database, storage, probe, activities, worker service
 ├── temporal/temporal-worker.service.ts
-├── aws/s3.module.ts                # S3 client from env (LocalStack or AWS)
+├── aws/s3.module.ts                # S3 client from env, as WorkerRole when AWS_ROLE_ARN is set
 ├── storage/                        # MediaStorage: promote an upload, signed read URL (S3MediaStorage)
 ├── probe/                          # MediaProbe: ffprobe on a signed URL (FfprobeMediaProbe, output mapper)
 ├── activities/                     # side effects: Nest @Injectable providers (DI, @repo/db)

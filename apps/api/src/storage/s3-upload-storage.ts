@@ -19,8 +19,7 @@ export const UPLOAD_PERMISSION_TTL_SECONDS = 15 * 60;
 const FILENAME_METADATA_KEY = 'original-filename';
 
 /**
- * S3 implementation of UploadStorage, for LocalStack and AWS alike
- * (design D3, D5).
+ * S3 implementation of UploadStorage (design D3, D5).
  */
 @Injectable()
 export class S3UploadStorage implements UploadStorage {

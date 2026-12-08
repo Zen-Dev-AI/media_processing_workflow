@@ -1,5 +1,5 @@
 // Object storage as the worker sees it (design D3, D8). Activities depend on
-// this interface; S3MediaStorage is the S3 (LocalStack or AWS) implementation.
+// this interface; S3MediaStorage is the S3 implementation.
 
 export const MEDIA_STORAGE = Symbol('MEDIA_STORAGE');
 

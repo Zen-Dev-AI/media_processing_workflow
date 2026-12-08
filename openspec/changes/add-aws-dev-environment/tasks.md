@@ -35,8 +35,8 @@ This change has no contract or database work. It starts with the infrastructure 
 
 ## 6. Remove LocalStack and update project rules
 
-- [ ] 6.1 Remove the `localstack` service from `docker-compose.yml`, `docker/localstack/`, `LOCALSTACK_AUTH_TOKEN` and `LOCALSTACK_PORT` from `.env.example`, and any remaining LocalStack keys from `turbo.json`. Verify `docker compose up -d --wait` starts only Postgres and Temporal, and a search finds no LocalStack references outside `openspec/changes/archive/`
-- [ ] 6.2 Update `CLAUDE.md` and the `openspec/config.yaml` context (drop "everything must run locally" and "local stand-in for every service", describe local apps with AWS dev stages and offline unit tests). Also update `docs/architecture.md` (topology, ingestion diagram, the `infra/` workspace) and `docs/running-locally.md` (SSO, bootstrap, deploy, env sync, teardown, log-group cleanup, troubleshooting for expired sign-in and missing stages). Verify the documented commands run as written
+- [x] 6.1 Remove the `localstack` service from `docker-compose.yml`, `docker/localstack/`, `LOCALSTACK_AUTH_TOKEN` and `LOCALSTACK_PORT` from `.env.example`, and any remaining LocalStack keys from `turbo.json`. Verify `docker compose up -d --wait` starts only Postgres and Temporal, and a search finds no LocalStack references outside `openspec/changes/archive/`
+- [x] 6.2 Update `CLAUDE.md` and the `openspec/config.yaml` context (drop "everything must run locally" and "local stand-in for every service", describe local apps with AWS dev stages and offline unit tests). Also update `docs/architecture.md` (topology, ingestion diagram, the `infra/` workspace) and `docs/running-locally.md` (SSO, bootstrap, deploy, env sync, teardown, log-group cleanup, troubleshooting for expired sign-in and missing stages). Verify the documented commands run as written
 
 ## 7. Verification
 

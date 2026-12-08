@@ -14,7 +14,7 @@ export type UploadEventHandler = (
 
 /**
  * Where upload-finished events come from (design D3, D6). SQS is the only
- * implementation, locally (LocalStack) and on AWS.
+ * implementation.
  */
 export interface UploadEventSource {
   /** Starts delivering events to `handler` in the background. */

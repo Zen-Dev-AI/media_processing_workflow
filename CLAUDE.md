@@ -20,8 +20,8 @@ Small fixes (typos, a one-line bug) don't need a change.
 
 - **Orchestration:** Temporal. Locally, the Temporal dev server (`localhost:7233`, UI on `localhost:8233`).
 - **Worker:** a NestJS app (`apps/worker`, planned) hosts Temporal workers and shares `@repo/contracts` and `@repo/db`. Temporal workflow code must stay deterministic: no I/O, no Nest DI, no `Date.now()`/`Math.random()` in workflows — side effects belong in activities.
-- **External services behind interfaces:** storage, transcoding and any other external service is an interface with a local stand-in and a real AWS implementation, picked by env config via Nest DI (e.g. FFmpeg vs. MediaConvert, local S3-compatible storage vs. S3). Workflows and services depend only on the interface.
-- **Local first:** everything must run with `docker compose up` + `pnpm dev`. AWS is optional and added per adapter.
+- **External services behind interfaces:** storage, events, transcoding and any other external service is an interface bound to a DI token (e.g. `UploadStorage` -> `S3UploadStorage`, `MediaProbe` -> `FfprobeMediaProbe`). Workflows and services depend only on the interface, and unit tests use fakes or stubbed SDK clients, so they need no network or AWS account.
+- **Local apps, AWS dev stages:** the apps, Postgres and Temporal run locally (`docker compose up` + `pnpm dev`). S3 and SQS come from a real AWS stage defined in CDK (`infra/`): `dev` for the local apps, `e2e` for the Playwright suite. There is no local S3/SQS emulator. Each app runs under its own least-privilege IAM role; see `docs/running-locally.md` for sign-in, deploy and teardown.
 
 ## Working notes
 

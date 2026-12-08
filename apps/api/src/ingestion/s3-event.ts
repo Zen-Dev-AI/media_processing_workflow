@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
 // S3 event notifications as delivered to SQS. Only the fields we use are
-// validated; everything else is ignored (design D6). LocalStack and AWS send
-// the same shape (verified in the spike, design D15).
+// validated; everything else is ignored (design D6). Shape verified in the
+// add-media-upload-ingestion spike (design D15) and on the AWS dev stage.
 const S3EventRecordSchema = z.object({
   eventName: z.string(),
   s3: z.object({
