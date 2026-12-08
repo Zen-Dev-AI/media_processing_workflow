@@ -189,7 +189,10 @@ There is no longer a local stand-in for S3 and SQS at runtime. This deliberately
 - `cdk deploy --outputs-file infra/cdk-outputs.json` writes every deployed stage's outputs, keyed by stack name. The file is git-ignored because it contains the account ID.
 - `pnpm infra:env <stage>` reads it and updates only its managed keys in `apps/api/.env` and `apps/worker/.env`, leaving every other line as it is:
   - `INGEST_BUCKET`, `MEDIA_BUCKET`, `INGEST_QUEUE_URL`, `AWS_ROLE_ARN`, `AWS_REGION`, `AWS_PROFILE`;
-  - the stage is usually `dev`.
+  - each app gets only the keys it reads: the API has no `MEDIA_BUCKET`, the worker no `INGEST_QUEUE_URL`, and each gets its own role ARN;
+  - `AWS_REGION` is read from the queue URL (`sqs.<region>.amazonaws.com`), so the stack needs no extra output; `AWS_PROFILE` is the developer's current `AWS_PROFILE`, or `default`;
+  - existing keys are replaced in place, missing ones appended under a `# Managed by pnpm infra:env` comment, and the file's line endings are kept;
+  - the stage is usually `dev`. `pnpm infra:deploy` runs the sync only for `dev`: deploying `e2e` must not repoint the local apps, and the e2e suite reads the outputs file itself.
 - The e2e Playwright config reads the `MediaIngestion-e2e` entry from the same file at load time and passes the values to the e2e API and worker.
 - **Alternatives:**
   - (a) The apps read names from SSM Parameter Store at startup. Extra permissions, an extra network call on every start, and harder offline unit tests.
@@ -200,6 +203,10 @@ There is no longer a local stand-in for S3 and SQS at runtime. This deliberately
 
 - **Assertion tests** (`infra/test/`, Vitest, offline): `Template.fromStack` checks every D3 setting per construct, the exact policy documents in D4, and each stage's wiring. A policy change then shows up as a test diff.
 - **Live access check** (`pnpm infra:check-access <stage>`, needs sign-in and a deployed stage): assumes each role and attempts each spec scenario. It covers the allowed actions, and the denials: API reads `MediaBucket`, API writes outside `uploads/`, worker reads the queue, worker deletes under `jobs/`. It also checks that a HEAD on a missing key returns 404. It prints a pass/fail table, and is run after each deploy and in the final verification.
+  - It assumes the roles exactly as the apps do (`fromTemporaryCredentials` chained from the developer's profile), so it also proves the D6 credential path.
+  - 22 checks: the allowed and denied actions for both roles, the 404s on missing keys, an anonymous read and a signed read over plain HTTP (both denied, the "Storage is private" scenarios).
+  - **Safe while the apps run:** its files are named `uploads/check-access-…`, which the API ignores because the key holds no job ID. `DeleteMessage` is checked with a made-up receipt handle (IAM is evaluated first, so `ReceiptHandleIsInvalid` means allowed). `ReceiveMessage` uses visibility timeout 0, so any message goes straight back. The developer's credentials delete what it stored, since the worker may not delete job files.
+  - First run on `dev` (2026-12-08): all 22 passed.
 - **E2E** exercises the allowed paths under real roles on every run.
 
 ### D10. E2E against the `e2e` stage

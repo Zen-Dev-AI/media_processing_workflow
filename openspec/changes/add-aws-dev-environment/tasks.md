@@ -17,8 +17,8 @@ This change has no contract or database work. It starts with the infrastructure 
 
 ## 3. Env sync and access check
 
-- [ ] 3.1 Add `pnpm infra:env <stage>` (D8). It updates only the managed keys (`INGEST_BUCKET`, `MEDIA_BUCKET`, `INGEST_QUEUE_URL`, `AWS_ROLE_ARN`, `AWS_REGION`, `AWS_PROFILE`) in `apps/api/.env` and `apps/worker/.env`, with each app getting its own role ARN. Add unit tests for the env-file update: unrelated lines and comments kept, managed keys replaced or added, a clear error when the stage has no outputs. Make `infra:deploy` run it after deploying. Verify the tests pass and running it for `dev` writes the `dev` values
-- [ ] 3.2 Add `pnpm infra:check-access <stage>` (D9). It assumes each role, attempts every allowed action and every denial from the spec's access requirements, checks that a HEAD on a missing key returns 404, and prints a pass/fail table. Verify every row passes on `dev`
+- [x] 3.1 Add `pnpm infra:env <stage>` (D8). It updates only the managed keys (`INGEST_BUCKET`, `MEDIA_BUCKET`, `INGEST_QUEUE_URL`, `AWS_ROLE_ARN`, `AWS_REGION`, `AWS_PROFILE`) in `apps/api/.env` and `apps/worker/.env`, with each app getting its own role ARN. Add unit tests for the env-file update: unrelated lines and comments kept, managed keys replaced or added, a clear error when the stage has no outputs. Make `infra:deploy` run it after deploying. Verify the tests pass and running it for `dev` writes the `dev` values
+- [x] 3.2 Add `pnpm infra:check-access <stage>` (D9). It assumes each role, attempts every allowed action and every denial from the spec's access requirements, checks that a HEAD on a missing key returns 404, and prints a pass/fail table. Verify every row passes on `dev`
 
 ## 4. API and worker: credentials from the stage roles
 

@@ -6,13 +6,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 import {
   isStageName,
   STAGE_NAMES,
   stackNameFor,
+  type StageName,
 } from '../lib/config/stages.js';
 import {
   mergeOutputs,
@@ -20,10 +20,9 @@ import {
   removeStack,
   writeOutputsFile,
 } from './outputs-file.js';
+import { INFRA_DIR, OUTPUTS_FILE } from './paths.js';
+import { syncEnv } from './sync-env.js';
 
-// Compiled to infra/dist/scripts/, so the workspace is two levels up.
-const INFRA_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const OUTPUTS_FILE = join(INFRA_DIR, 'cdk-outputs.json');
 const CDK_CLI = join(INFRA_DIR, 'node_modules', 'aws-cdk', 'bin', 'cdk');
 
 function cdk(args: string[]): void {
@@ -34,7 +33,8 @@ function cdk(args: string[]): void {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-function deploy(stackName: string, cdkArgs: string[]): void {
+function deploy(stage: StageName, cdkArgs: string[]): void {
+  const stackName = stackNameFor(stage);
   const tempDir = mkdtempSync(join(tmpdir(), 'cdk-outputs-'));
   const runOutputs = join(tempDir, 'outputs.json');
   try {
@@ -47,6 +47,10 @@ function deploy(stackName: string, cdkArgs: string[]): void {
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
+  // The local apps run against dev. The e2e suite reads the outputs file
+  // itself, so deploying e2e must not repoint the apps' .env files.
+  if (stage === 'dev') syncEnv(stage);
+  else console.log(`Not syncing app .env files for the ${stage} stage.`);
 }
 
 function destroy(stackName: string, cdkArgs: string[]): void {
@@ -69,6 +73,5 @@ if (!isStageName(stage)) {
   process.exit(2);
 }
 
-const stackName = stackNameFor(stage);
-if (command === 'deploy') deploy(stackName, cdkArgs);
-else destroy(stackName, cdkArgs);
+if (command === 'deploy') deploy(stage, cdkArgs);
+else destroy(stackNameFor(stage), cdkArgs);

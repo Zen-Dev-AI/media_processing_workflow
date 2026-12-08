@@ -20,7 +20,9 @@
     "db:push": "pnpm --filter @repo/db db:push",
     "test:e2e": "pnpm --filter @repo/e2e test:e2e",
     "infra:deploy": "pnpm --filter @repo/infra build && node infra/dist/scripts/cdk-stage.js deploy",
-    "infra:destroy": "pnpm --filter @repo/infra build && node infra/dist/scripts/cdk-stage.js destroy"
+    "infra:destroy": "pnpm --filter @repo/infra build && node infra/dist/scripts/cdk-stage.js destroy",
+    "infra:env": "pnpm --filter @repo/infra build && node infra/dist/scripts/sync-env.js",
+    "infra:check-access": "pnpm --filter @repo/infra build && node infra/dist/scripts/check-access.js"
   },
   "devDependencies": {
     "oxfmt": "^0.82.0",
