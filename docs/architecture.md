@@ -9,13 +9,14 @@ All workspaces use ESM (`"type": "module"`) and link internal packages via pnpm'
 ├── apps/
 │   ├── api/                 # @repo/api — NestJS 12 REST API (plain tsc 7 build + Vitest 4)
 │   ├── web/                 # @repo/web — TanStack Start SPA (Vite 8, React 19, Tailwind v4, Devtools, Query, Form)
+│   ├── worker/              # @repo/worker — NestJS 12 app context hosting the Temporal worker (no HTTP)
 │   └── e2e/                 # @repo/e2e — Playwright E2E & contract tests
 ├── packages/
 │   ├── contracts/           # @repo/contracts — Zod v4 schemas & inferred TS types
 │   ├── db/                  # @repo/db — Drizzle ORM schema, client, migrations
 │   └── typescript-config/   # @repo/typescript-config — Shared tsconfig presets
 ├── docs/                    # Project documentation
-├── docker-compose.yml       # Local PostgreSQL 16
+├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server
 ├── pnpm-workspace.yaml      # pnpm workspace & native addon build allowlist
 └── turbo.json               # Turborepo task pipeline
 ```
@@ -27,6 +28,8 @@ flowchart TD
   web["@repo/web (TanStack Start)"] --> contracts["@repo/contracts (Zod v4)"]
   api["@repo/api (NestJS 12)"] --> contracts
   api --> db["@repo/db (Drizzle + Postgres)"]
+  worker["@repo/worker (NestJS 12 + Temporal)"] --> contracts
+  worker --> db
   e2e["@repo/e2e (Playwright)"] --> contracts
   e2e --> db
   db --> contracts
@@ -36,22 +39,52 @@ flowchart TD
 
 1. **`@repo/contracts` has zero framework or database dependencies** — only `zod` v4. All timestamps crossing the API boundary are serialized ISO 8601 strings (`z.iso.datetime()`).
 2. **`@repo/web` MUST ONLY import `@repo/contracts`** — never `@repo/db` or Node/server-only packages.
-3. **`@repo/api` and `@repo/e2e`** may import both `@repo/contracts` and `@repo/db`.
-4. **Explicit `.js` extensions on relative imports** are required in all `NodeNext` workspaces (`packages/contracts`, `packages/db`, `apps/api`, `apps/e2e`).
+3. **`@repo/api`, `@repo/worker` and `@repo/e2e`** may import both `@repo/contracts` and `@repo/db`.
+4. **Explicit `.js` extensions on relative imports** are required in all `NodeNext` workspaces (`packages/contracts`, `packages/db`, `apps/api`, `apps/worker`, `apps/e2e`).
+5. **Temporal workflow code (`apps/worker/src/workflows/`) imports only `@temporalio/workflow` and type-only imports.** See below.
+
+## Temporal Worker (`apps/worker`)
+
+The worker is a NestJS application context (DI, config, pino logging, no HTTP server). `TemporalWorkerService` connects to Temporal on bootstrap, polls the task queue from `TEMPORAL_TASK_QUEUE`, and stops the worker when Nest shuts down (Nest owns signal handling; the Temporal SDK's own signal handlers are disabled).
+
+```text
+apps/worker/src/
+├── main.ts                         # Nest application context, shutdown hooks
+├── worker.module.ts                # config, logger, database, activities, worker service
+├── temporal/temporal-worker.service.ts
+├── activities/                     # side effects: Nest @Injectable providers (DI, @repo/db)
+│   ├── activities.ts               # activity interfaces (plain TS) the workflows type against
+│   ├── job-status.activities.ts    # guarded status writes to the jobs table
+│   └── processing.activities.ts    # processing steps
+└── workflows/                      # deterministic orchestration, bundled by Temporal
+    ├── index.ts                    # workflowsPath entry: re-exports every workflow
+    └── process-job.workflow.ts
+```
+
+### Workflow determinism rule
+
+Temporal replays workflow code from its event history, so workflow code must produce the same commands every time it runs:
+
+- **No I/O and no side effects** in `workflows/`: no database, HTTP, file system or logging libraries. Do side effects in activities and call them through `proxyActivities<...>()`.
+- **No Nest, `@repo/db` or Zod imports**, and no non-type imports from `activities/`. Import activity interfaces with `import type`. Temporal's bundler fails or bloats the bundle otherwise.
+- **No `Date.now()`, `new Date()`, `Math.random()` or Node timers.** Use the deterministic APIs from `@temporalio/workflow` (`sleep`, `uuid4`, workflow time) when needed; take timestamps from the database in activities.
+- **Changing a workflow that has runs in progress** can break replay. Until versioning is introduced, finish or terminate in-flight runs before deploying a changed workflow.
+
+The worker bundles the compiled `dist(-dev)/workflows/index.js` at startup (`workflowsPath`). Workflow unit tests run on Temporal's time-skipping test server with mocked activities; activity tests that depend on SQL run on PGlite (in-memory Postgres).
 
 ## TypeScript Configuration Presets
 
 Shared in `packages/typescript-config`:
 
 - **`base.json`**: Enables `strict: true`, `noUncheckedIndexedAccess: true`, `isolatedModules: true`, `target: "ES2022"`.
-- **`node.json`**: Extends `base.json` with `module: "NodeNext"`, `moduleResolution: "NodeNext"`, `declaration: true`, `declarationMap: true`, `sourceMap: true`. Used by `packages/contracts`, `packages/db`, `apps/api` (plus `experimentalDecorators` and `emitDecoratorMetadata`), and `apps/e2e`.
+- **`node.json`**: Extends `base.json` with `module: "NodeNext"`, `moduleResolution: "NodeNext"`, `declaration: true`, `declarationMap: true`, `sourceMap: true`. Used by `packages/contracts`, `packages/db`, `apps/api` and `apps/worker` (both plus `experimentalDecorators` and `emitDecoratorMetadata`), and `apps/e2e`.
 - **`react-app.json`**: Extends `base.json` with `module: "ESNext"`, `moduleResolution: "Bundler"`, `jsx: "react-jsx"`, `noEmit: true`. Used by `apps/web`.
 
 The workspace uses **TypeScript 7** (the native `tsc`). Since TypeScript 6, `@types/*` packages are no longer included automatically, so each workspace lists the globals it needs in `compilerOptions.types` (e.g. `["node"]`). Presets leave `types` unset so `@repo/contracts` stays environment-agnostic.
 
-### API build (no Nest CLI)
+### API and worker build (no Nest CLI)
 
-`apps/api` builds with plain `tsc` rather than `@nestjs/cli`, because the Nest CLI depends on the TypeScript JavaScript API, which TypeScript 7 no longer ships.
+`apps/api` and `apps/worker` build with plain `tsc` rather than `@nestjs/cli`, because the Nest CLI depends on the TypeScript JavaScript API, which TypeScript 7 no longer ships.
 
 - `build`: cleans `dist/`, then `tsc -p tsconfig.build.json`.
 - `dev`: compiles once into `dist-dev/`, then runs `tsc --watch` and `node --watch dist-dev/main.js` in parallel. A source edit recompiles incrementally and restarts the server. Dev uses its own output folder so running `build` (which deletes `dist/`) never pulls files out from under a running dev server.
@@ -71,7 +104,7 @@ The workspace uses **TypeScript 7** (the native `tsc`). Since TypeScript 6, `@ty
 Defined in `turbo.json`:
 
 - `build`, `typecheck`, `dev`, and `test:e2e` all declare `"dependsOn": ["^build"]`.
-- This guarantees `@repo/contracts` compiles to `dist/` before `@repo/db`, and both compile before `@repo/api`, `@repo/web`, and `@repo/e2e` run.
+- This guarantees `@repo/contracts` compiles to `dist/` before `@repo/db`, and both compile before `@repo/api`, `@repo/worker`, `@repo/web`, and `@repo/e2e` run.
 
 ## Contract-First Validation Flow
 

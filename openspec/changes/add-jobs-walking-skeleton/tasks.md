@@ -2,28 +2,28 @@
 
 ## 1. Temporal infrastructure and toolchain spike
 
-- [ ] 1.1 Add the `temporal` service to `docker-compose.yml` (`temporalio/temporal:1.10.1`, `server start-dev --ip 0.0.0.0 --db-filename /home/temporal/temporal.db`, ports 7233/8233, named volume at `/home/temporal`) and verify `docker compose up -d` starts it, the Web UI loads on `http://localhost:8233`, and a test workflow run is still listed after `docker compose restart temporal`
-- [ ] 1.2 Add `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to `.env.example` and `.env`, and verify the values match the compose ports
-- [ ] 1.3 Scaffold `apps/worker` (`@repo/worker`: package.json, tsconfig/tsconfig.build mirroring `apps/api`, plain-`tsc` build and `dist-dev` + `node --watch` dev scripts) with all `@temporalio/*` packages pinned to one version confirmed on npm, and verify `pnpm --filter @repo/worker build` succeeds
-- [ ] 1.4 Spike: a throwaway hello-world workflow and activity, bundled from compiled `.js` via `workflowsPath` (design D7) and started with `temporal workflow execute` against the compose server, and verify it completes; if the ESM bundle fails, apply a D7 fallback and record the outcome in design.md before continuing
-- [ ] 1.5 Document the Temporal service (ports, Web UI, data volume, how to reset it) in `docs/running-locally.md`, and verify the documented commands run as written
+- [x] 1.1 Add the `temporal` service to `docker-compose.yml` (`temporalio/temporal:1.10.1`, `server start-dev --ip 0.0.0.0 --db-filename /home/temporal/temporal.db`, ports 7233/8233, named volume at `/home/temporal`) and verify `docker compose up -d` starts it, the Web UI loads on `http://localhost:8233`, and a test workflow run is still listed after `docker compose restart temporal`
+- [x] 1.2 Add `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to `.env.example` and `.env`, and verify the values match the compose ports
+- [x] 1.3 Scaffold `apps/worker` (`@repo/worker`: package.json, tsconfig/tsconfig.build mirroring `apps/api`, plain-`tsc` build and `dist-dev` + `node --watch` dev scripts) with all `@temporalio/*` packages pinned to one version confirmed on npm, and verify `pnpm --filter @repo/worker build` succeeds
+- [x] 1.4 Spike: a throwaway hello-world workflow and activity, bundled from compiled `.js` via `workflowsPath` (design D7) and started with `temporal workflow execute` against the compose server, and verify it completes; if the ESM bundle fails, apply a D7 fallback and record the outcome in design.md before continuing
+- [x] 1.5 Document the Temporal service (ports, Web UI, data volume, how to reset it) in `docs/running-locally.md`, and verify the documented commands run as written
 
 ## 2. Contracts (`@repo/contracts`)
 
-- [ ] 2.1 Add `packages/contracts/src/jobs.ts`: `JobStatusSchema`, `JobScenarioSchema` (marked temporary), `CreateJobRequestSchema` (scenario defaults to `succeed`), `JobResponseSchema`, `JobListResponseSchema`, `ProcessJobInputSchema`, and the `PROCESS_JOB_WORKFLOW` name constant; export it from `index.ts` and a `./jobs` subpath; verify `pnpm --filter @repo/contracts build` and typecheck pass
+- [x] 2.1 Add `packages/contracts/src/jobs.ts`: `JobStatusSchema`, `JobScenarioSchema` (marked temporary), `CreateJobRequestSchema` (scenario defaults to `succeed`), `JobResponseSchema`, `JobListResponseSchema`, `ProcessJobInputSchema`, and the `PROCESS_JOB_WORKFLOW` name constant; export it from `index.ts` and a `./jobs` subpath; verify `pnpm --filter @repo/contracts build` and typecheck pass
 
 ## 3. Database (`@repo/db`)
 
-- [ ] 3.1 Add the `jobs` table per design D10 (status typed with `.$type<JobStatus>()`, `created_at` index), run `pnpm db:generate` and `pnpm db:migrate`, and verify the generated SQL creates the table and index and the migration applies cleanly
+- [x] 3.1 Add the `jobs` table per design D10 (status typed with `.$type<JobStatus>()`, `created_at` index), run `pnpm db:generate` and `pnpm db:migrate`, and verify the generated SQL creates the table and index and the migration applies cleanly
 
 ## 4. Worker (`apps/worker`)
 
-- [ ] 4.1 Add the worker's Zod env schema, `ConfigModule`, pino logger and database module (same patterns as `apps/api`), and verify the worker starts and logs its config with `pnpm --filter @repo/worker dev`
-- [ ] 4.2 Implement `JobStatusActivities` (`markRunning`, `markSucceeded`, `markFailed`) with the guarded updates from design D4, and verify unit tests cover each transition plus the no-op cases (repeat after success, late `markRunning` after `failed`)
-- [ ] 4.3 Implement `ProcessingActivities.simulateProcessing(scenario)` (short sleep; `fail` throws a retryable error with a safe message), and verify unit tests cover both scenarios
-- [ ] 4.4 Implement the `processJob` workflow (design D6/D8/D9: activity options, catch -> `markFailed` with truncated message -> rethrow), importing only `@temporalio/workflow` and `type` imports, and verify workflow tests with `@temporalio/testing` (with mocked activities) cover the success path, the failure path calling `markFailed`, and the workflow ending as failed
-- [ ] 4.5 Implement `TemporalWorkerService` (create the worker on bootstrap with the bound activities and the configured task queue, shut down on SIGTERM), remove the spike code, and verify that with the worker running, `temporal workflow execute` of `processJob` for a manually inserted `queued` job moves the row to `succeeded`
-- [ ] 4.6 Add the worker to the `pnpm dev` pipeline and update `docs/architecture.md` (topology, dependency boundaries diagram, the workflow determinism rule), and verify `pnpm dev` starts the worker alongside the API and web app
+- [x] 4.1 Add the worker's Zod env schema, `ConfigModule`, pino logger and database module (same patterns as `apps/api`), and verify the worker starts and logs its config with `pnpm --filter @repo/worker dev`
+- [x] 4.2 Implement `JobStatusActivities` (`markRunning`, `markSucceeded`, `markFailed`) with the guarded updates from design D4, and verify unit tests cover each transition plus the no-op cases (repeat after success, late `markRunning` after `failed`)
+- [x] 4.3 Implement `ProcessingActivities.simulateProcessing(scenario)` (short sleep; `fail` throws a retryable error with a safe message), and verify unit tests cover both scenarios
+- [x] 4.4 Implement the `processJob` workflow (design D6/D8/D9: activity options, catch -> `markFailed` with truncated message -> rethrow), importing only `@temporalio/workflow` and `type` imports, and verify workflow tests with `@temporalio/testing` (with mocked activities) cover the success path, the failure path calling `markFailed`, and the workflow ending as failed
+- [x] 4.5 Implement `TemporalWorkerService` (create the worker on bootstrap with the bound activities and the configured task queue, shut down on SIGTERM), remove the spike code, and verify that with the worker running, `temporal workflow execute` of `processJob` for a manually inserted `queued` job moves the row to `succeeded`
+- [x] 4.6 Add the worker to the `pnpm dev` pipeline and update `docs/architecture.md` (topology, dependency boundaries diagram, the workflow determinism rule), and verify `pnpm dev` starts the worker alongside the API and web app
 
 ## 5. API (`apps/api`)
 

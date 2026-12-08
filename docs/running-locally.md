@@ -12,7 +12,7 @@ This guide covers everything needed to run, inspect, reset, and troubleshoot the
 
 ## 1. Environment Files
 
-The monorepo reads `.env` files per workspace. Copy all four templates before starting:
+The monorepo reads `.env` files per workspace. Copy all five templates before starting:
 
 **macOS / Linux:**
 
@@ -21,6 +21,7 @@ cp .env.example .env
 cp packages/db/.env.example packages/db/.env
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env
+cp apps/worker/.env.example apps/worker/.env
 ```
 
 **Windows (PowerShell):**
@@ -30,6 +31,7 @@ Copy-Item .env.example .env
 Copy-Item packages/db/.env.example packages/db/.env
 Copy-Item apps/api/.env.example apps/api/.env
 Copy-Item apps/web/.env.example apps/web/.env
+Copy-Item apps/worker/.env.example apps/worker/.env
 ```
 
 ### Default Local Ports & URLs
@@ -37,6 +39,8 @@ Copy-Item apps/web/.env.example apps/web/.env
 | Service                          | Default URL             | Configured By                                       |
 | -------------------------------- | ----------------------- | --------------------------------------------------- |
 | PostgreSQL                       | `localhost:5433`        | `POSTGRES_PORT`, `DATABASE_URL`                     |
+| Temporal server (gRPC)           | `localhost:7233`        | `TEMPORAL_PORT`, `TEMPORAL_ADDRESS`                 |
+| Temporal Web UI                  | `http://localhost:8233` | `TEMPORAL_UI_PORT`                                  |
 | NestJS API (`@repo/api`)         | `http://localhost:3001` | `API_PORT`                                          |
 | TanStack Start Web (`@repo/web`) | `http://localhost:3000` | Vite dev/preview server (`apps/web/vite.config.ts`) |
 
@@ -46,15 +50,19 @@ Copy-Item apps/web/.env.example apps/web/.env
 
 ---
 
-## 2. Local PostgreSQL (Docker Compose)
+## 2. Local Services (Docker Compose)
 
-Start the PostgreSQL 16 container in the background:
+`docker-compose.yml` runs two services: PostgreSQL 16 and the Temporal dev server.
+
+Start them in the background and wait until both report healthy:
 
 ```bash
-docker compose up -d
+docker compose up -d --wait
 ```
 
-Check container status and wait until it reports `(healthy)`:
+> Without `--wait`, the command returns before PostgreSQL accepts connections, and an immediate `pnpm db:migrate` can fail with no error message.
+
+Check container status at any time:
 
 ```bash
 docker compose ps
@@ -86,11 +94,32 @@ pnpm db:migrate
   ```bash
   docker compose stop
   ```
-- **Wipe all local data and recreate from scratch:**
+- **Wipe all local data (PostgreSQL and Temporal) and recreate from scratch:**
   ```bash
   docker compose down -v
-  docker compose up -d
+  docker compose up -d --wait
   pnpm db:migrate
+  ```
+
+### Temporal Dev Server
+
+The `temporal` service runs `temporal server start-dev` from the official `temporalio/temporal` image: a single process with the Temporal server, SQLite persistence and the Web UI. It is for local development only.
+
+- **Web UI:** open `http://localhost:8233` to see workflow runs, their event history, inputs, results and failures.
+- **Data:** workflow history is stored in the `temporaldata` volume, so it survives `docker compose restart` and `docker compose stop`.
+- **Run Temporal CLI commands** inside the container (no host install needed):
+  ```bash
+  docker compose exec temporal temporal workflow list
+  ```
+- **View Temporal logs:**
+  ```bash
+  docker compose logs -f temporal
+  ```
+- **Wipe Temporal history only** (keeps PostgreSQL data):
+  ```bash
+  docker compose rm -sf temporal
+  docker volume rm media_processing_workflow_temporaldata
+  docker compose up -d --wait temporal
   ```
 
 ---
@@ -109,6 +138,7 @@ What happens under the hood:
 2. All workspace `dev` tasks start in parallel via Turborepo's TUI:
    - `@repo/contracts` and `@repo/db` run `tsc --watch` so contract/schema changes recompile automatically.
    - `@repo/api` compiles into `dist-dev/` and runs `tsc --watch` plus `node --watch dist-dev/main.js` on `http://localhost:3001`.
+   - `@repo/worker` does the same (no HTTP port): it connects to Temporal on `localhost:7233` and polls the `media-processing` task queue. It needs the `temporal` compose service running. Its settings are in `apps/worker/.env` (copy from `apps/worker/.env.example`).
    - `@repo/web` runs `vite dev --port 3000` on `http://localhost:3000`.
 
 ### Run Individual Workspaces
@@ -183,9 +213,11 @@ pnpm --filter @repo/e2e test:e2e:ui
 
 ## 6. Troubleshooting
 
-| Symptom                                                                         | Cause & Fix                                                                                                                                                 |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ECONNREFUSED 127.0.0.1:5433`                                                   | PostgreSQL container is not running. Run `docker compose up -d` and verify `docker compose ps`.                                                             |
-| `relation "todos" does not exist`                                               | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                 |
-| Port `3000`, `3001`, or `5433` already in use                                   | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`). |
-| TypeScript complains about missing exports from `@repo/contracts` or `@repo/db` | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                            |
+| Symptom                                                                         | Cause & Fix                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ECONNREFUSED 127.0.0.1:5433`                                                   | PostgreSQL container is not running. Run `docker compose up -d` and verify `docker compose ps`.                                                                                                                               |
+| `connect ECONNREFUSED` on port `7233`                                           | The Temporal container is not running or not healthy yet. Run `docker compose up -d --wait` and check `docker compose logs temporal`.                                                                                         |
+| Temporal logs `unable to open database file (14)`                               | The Temporal data volume is not writable by the container's non-root `temporal` user. Keep the volume mounted at `/home/temporal` (as in `docker-compose.yml`), then recreate it with the "Wipe Temporal history only" steps. |
+| `relation "todos" does not exist`                                               | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                   |
+| Port `3000`, `3001`, or `5433` already in use                                   | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`).                                                                   |
+| TypeScript complains about missing exports from `@repo/contracts` or `@repo/db` | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                              |

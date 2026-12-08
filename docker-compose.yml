@@ -20,5 +20,42 @@ services:
       timeout: 5s
       retries: 10
 
+  # Temporal dev server: one process with SQLite persistence and the Web UI.
+  # Not a production setup; see openspec/changes/add-jobs-walking-skeleton/design.md (D1).
+  temporal:
+    image: temporalio/temporal:1.10.1
+    restart: unless-stopped
+    command:
+      - server
+      - start-dev
+      # Listen on all interfaces so the published ports reach the server.
+      - --ip
+      - 0.0.0.0
+      - --db-filename
+      - /home/temporal/temporal.db
+    ports:
+      - '${TEMPORAL_PORT:-7233}:7233'
+      - '${TEMPORAL_UI_PORT:-8233}:8233'
+    volumes:
+      # The image runs as non-root user `temporal`. Mount at its existing home
+      # directory so the new volume inherits that ownership; a path that does
+      # not exist in the image would be created root-owned and unwritable.
+      - temporaldata:/home/temporal
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'temporal',
+          'operator',
+          'cluster',
+          'health',
+          '--address',
+          'localhost:7233',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   pgdata:
+  temporaldata:

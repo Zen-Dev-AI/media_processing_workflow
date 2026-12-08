@@ -27,9 +27,11 @@ The platform's core promise is "start a job, a Temporal workflow processes it, t
 ## Capabilities
 
 ### New Capabilities
+
 - `jobs`: creating, processing and reporting the status of processing jobs: job lifecycle states, how a job's outcome and error are recorded, and how jobs are listed.
 
 ### Modified Capabilities
+
 <!-- None: no specs exist yet. -->
 
 ## Impact
