@@ -37,7 +37,7 @@ The order follows the vertical slice (contracts, db, api, web, e2e), after a spi
 ## 7. End-to-end tests
 
 - [x] 7.1 Add an e2e auth fixture that signs up a fresh user through the API for each test and provides a signed-in `request` context (bearer header) and a signed-in `page` (via the sign-in page or the refresh cookie); give the e2e API a test `JWT_SECRET` and a high `THROTTLE_LIMIT` in `playwright.config.ts`; update the jobs and uploads tests to use it. Verify `pnpm test:e2e` passes against the `e2e` stage with the existing tests running signed in
-- [ ] 7.2 Add `apps/e2e/tests/auth.spec.ts` covering specs/authentication end to end: API sign-up, duplicate email, sign-in failures, refresh and reuse revoking the family, sign-out, protected routes answering 401, the sixth attempt answering 429, a cross-origin POST answering 403, and page flows for sign-up, sign-in errors, the gate with return to `/jobs`, reload staying signed in, and sign-out. Verify the new tests pass and `pnpm test:e2e` passes twice in a row
+- [x] 7.2 Add `apps/e2e/tests/auth.spec.ts` covering specs/authentication end to end: API sign-up, duplicate email, sign-in failures, refresh and reuse revoking the family, sign-out, protected routes answering 401, the sixth attempt answering 429, a cross-origin POST answering 403, and page flows for sign-up, sign-in errors, the gate with return to `/jobs`, reload staying signed in, and sign-out. Verify the new tests pass and `pnpm test:e2e` passes twice in a row
 - [ ] 7.3 Update `docs/testing.md` (the auth fixture, test settings, what the auth tests cover and why rate limits are raised for e2e); verify the documented steps run as written
 
 ## 8. Verification
