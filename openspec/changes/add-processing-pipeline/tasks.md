@@ -22,7 +22,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 2. Contracts
 
-- [ ] 2.1 Add the Zod-free `packages/contracts/src/steps.ts` (D1): `STEP_NAMES`, `STEP_EDGES`, `HLS_RENDITIONS` (name, height, video bitrate), step labels, and the `./steps` export. Verify unit tests check that:
+- [x] 2.1 Add the Zod-free `packages/contracts/src/steps.ts` (D1): `STEP_NAMES`, `STEP_EDGES`, `HLS_RENDITIONS` (name, height, video bitrate), step labels, and the `./steps` export. Verify unit tests check that:
   - every edge names known steps;
   - the graph has no cycles;
   - edges only go forward in `STEP_NAMES` order;

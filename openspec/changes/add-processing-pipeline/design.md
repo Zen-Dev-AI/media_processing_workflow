@@ -76,7 +76,7 @@ job_steps
   - `outputs/thumbnail.jpg`
   - `outputs/preview.mp4`
   - `outputs/hls/master.m3u8`
-  - `outputs/hls/<rendition>/index.m3u8` with segments `outputs/hls/<rendition>/segment_00001.ts`
+  - `outputs/hls/<rendition>/index.m3u8` with segments `outputs/hls/<rendition>/segment_00000.ts`
 - **Content type.** The preview's content type is stored on the S3 object (`video/mp4`, or `audio/mp4` for audio-only), and the API returns it from the job's metadata (no video stream means audio).
 - **Review.** The QC decision (D13) is stored on `jobs`: `review_decision` (`approve` | `reject`), `review_note`, `reviewed_at` and `reviewed_by` (uuid, FK `users.id` `ON DELETE SET NULL`), in the same migration.
 - **Existence.** An output exists exactly when its step `succeeded`, so the API needs no `HeadObject` and no outputs table.
@@ -86,7 +86,7 @@ job_steps
 
 ### D3. Who writes step records
 
-- **At start.** `markRunning(jobId)` also inserts the 8 step rows as `pending` (`ON CONFLICT DO NOTHING`), in one transaction with `queued → running`.
+- **At start.** `markRunning(jobId)` also inserts the 9 step rows as `pending` (`ON CONFLICT DO NOTHING`), in one transaction with `queued → running`.
 - **During a step.** Each step activity wraps its work in `StepRecorder.run(jobId, step, fn)` (a worker provider):
   - **At the start of each attempt:** `status = running`, `attempt = Context.current().info.attempt`, `started_at` kept from the first attempt. A previous attempt's `error_message` is kept (spec "Step retried after an error").
   - **On success:** `succeeded`, `completed_at`, `progress = 100` for transcode steps, `error_message = null`.
