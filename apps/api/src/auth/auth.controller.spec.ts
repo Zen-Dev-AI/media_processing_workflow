@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { TokenResponseSchema } from '@repo/contracts/auth';
 import { users } from '@repo/db';
@@ -17,6 +18,9 @@ describe('AuthController', () => {
   let app: INestApplication;
   let baseUrl: string;
   let clock: number;
+  // A fresh account per test: the per-email rate limit (5 per 15 minutes)
+  // would otherwise trip across tests.
+  let email: string;
 
   beforeAll(async () => {
     testDb = await createTestDb();
@@ -32,6 +36,7 @@ describe('AuthController', () => {
 
   beforeEach(async () => {
     clock = Date.now();
+    email = `ada-${randomUUID()}@example.com`;
     await testDb.reset();
   });
 
@@ -45,10 +50,10 @@ describe('AuthController', () => {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
-  const signUp = (email = 'ada@example.com', password = PASSWORD) =>
-    post('/auth/sign-up', { email, password });
-  const signIn = (email = 'ada@example.com', password = PASSWORD) =>
-    post('/auth/token', { email, password });
+  const signUp = (address = email, password = PASSWORD) =>
+    post('/auth/sign-up', { email: address, password });
+  const signIn = (address = email, password = PASSWORD) =>
+    post('/auth/token', { email: address, password });
   const refresh = (cookie?: string) =>
     post('/auth/token/refresh', undefined, cookie);
   const revoke = (cookie?: string) =>
@@ -79,7 +84,7 @@ describe('AuthController', () => {
         'user',
       ]);
       expect(body.expiresIn).toBe(900);
-      expect(body.user.email).toBe('ada@example.com');
+      expect(body.user.email).toBe(email);
       expect(setCookie(res)).toBeDefined();
       // Neither the password nor its hash ever leaves the API.
       expect(text).not.toContain(PASSWORD);
@@ -87,8 +92,8 @@ describe('AuthController', () => {
     });
 
     it('answers 409 for an email that already has an account', async () => {
-      await signUp('ada@example.com');
-      const res = await signUp(' Ada@Example.com', 'another password');
+      await signUp();
+      const res = await signUp(` ${email.toUpperCase()}`, 'another password');
       expect(res.status).toBe(409);
       expect(setCookie(res)).toBeUndefined();
       expect(await userCount()).toBe(1);
@@ -97,7 +102,7 @@ describe('AuthController', () => {
     it.each([
       ['a malformed email', 'not-an-email', PASSWORD],
       ['a 7 character password', 'ada@example.com', 'p'.repeat(7)],
-      ['a 129 character password', 'ada@example.com', 'p'.repeat(129)],
+      ['a 129 character password', 'bob@example.com', 'p'.repeat(129)],
     ])('answers 400 for %s', async (_label, email, password) => {
       const res = await signUp(email, password);
       expect(res.status).toBe(400);
@@ -112,16 +117,16 @@ describe('AuthController', () => {
     });
 
     it('signs in with the right password', async () => {
-      const res = await signIn(' ADA@example.com ');
+      const res = await signIn(` ${email.toUpperCase()} `);
       expect(res.status).toBe(200);
       const body = TokenResponseSchema.parse(await res.json());
-      expect(body.user.email).toBe('ada@example.com');
+      expect(body.user.email).toBe(email);
       expect(setCookie(res)).toBeDefined();
     });
 
     it('gives a wrong password and an unknown email the same 401', async () => {
-      const wrong = await signIn('ada@example.com', 'wrong password');
-      const unknown = await signIn('bob@example.com', PASSWORD);
+      const wrong = await signIn(email, 'wrong password');
+      const unknown = await signIn(`bob-${randomUUID()}@example.com`, PASSWORD);
       expect([wrong.status, unknown.status]).toEqual([401, 401]);
       const [a, b] = [await wrong.json(), await unknown.json()];
       expect(a.message).toBe(SIGN_IN_FAILED_MESSAGE);
@@ -166,7 +171,7 @@ describe('AuthController', () => {
       expect(res.status).toBe(200);
       const body = TokenResponseSchema.parse(await res.json());
       expect(body.accessToken).not.toBe(accessToken);
-      expect(body.user.email).toBe('ada@example.com');
+      expect(body.user.email).toBe(email);
       expect(refreshTokenOf(res)).not.toBe(token);
     });
 

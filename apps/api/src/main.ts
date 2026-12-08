@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import type { EnvConfig } from './config/env.schema.js';
+import { applyHttpSecurity } from './http-security.js';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -13,11 +13,7 @@ async function bootstrap(): Promise<void> {
 
   const configService = app.get<ConfigService<EnvConfig, true>>(ConfigService);
 
-  app.use(helmet());
-  app.enableCors({
-    origin: configService.get('CORS_ORIGIN', { infer: true }),
-    credentials: true,
-  });
+  applyHttpSecurity(app, configService.get('CORS_ORIGIN', { infer: true }));
   app.enableShutdownHooks();
 
   const port = configService.get('API_PORT', { infer: true });

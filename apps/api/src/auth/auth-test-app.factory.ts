@@ -17,6 +17,8 @@ import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
 import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter.js';
 import { validateEnv } from '../config/env.schema.js';
 import { DRIZZLE_DB } from '../db/database.module.js';
+import { applyHttpSecurity } from '../http-security.js';
+import { ThrottlingModule } from '../throttling/throttling.module.js';
 import { AuthModule } from './auth.module.js';
 
 export const TEST_JWT_SECRET = 'test-secret-that-is-at-least-32-bytes-long';
@@ -34,8 +36,8 @@ export interface AuthTestApp {
 }
 
 /**
- * The real AuthModule on PGlite, with the app's global pipe, serializer and
- * error filter, listening on a random port. `now` (epoch ms) replaces the
+ * The real AuthModule and rate limits on PGlite, with the app's global pipe,
+ * serializer, error filter and HTTP protections, listening on a random port. `now` (epoch ms) replaces the
  * token clocks, for lifetime tests.
  */
 export async function createAuthTestApp(
@@ -70,6 +72,7 @@ export async function createAuthTestApp(
       }),
       TestDatabaseModule,
       AuthModule,
+      ThrottlingModule,
     ],
     controllers,
     providers: [
@@ -99,6 +102,7 @@ export async function createAuthTestApp(
 
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication({ logger: false });
+  applyHttpSecurity(app, config.CORS_ORIGIN);
   await app.listen(0, '127.0.0.1');
   return { app, baseUrl: await app.getUrl() };
 }
