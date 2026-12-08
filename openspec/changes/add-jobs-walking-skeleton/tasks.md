@@ -45,8 +45,8 @@
 
 ## 8. Verification
 
-- [ ] 8.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`, and verify all pass
-- [ ] 8.2 Run `pnpm test:e2e` with `docker compose up` and verify the full suite passes
+- [x] 8.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`, and verify all pass
+- [x] 8.2 Run `pnpm test:e2e` with `docker compose up` and verify the full suite passes
 
 ## Workflow follow-up
 
