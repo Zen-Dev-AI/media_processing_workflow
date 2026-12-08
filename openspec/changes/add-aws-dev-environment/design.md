@@ -169,7 +169,10 @@ clients get: fromTemporaryCredentials({
 
 - With `AWS_ROLE_ARN` unset, the clients use the default provider chain unchanged. That is how a deployed task picks up its task role.
 - `AWS_PROFILE` and `AWS_ROLE_ARN` are declared in both env schemas, since `ConfigModule` exposes only declared variables (archived D3 finding). `AWS_ENDPOINT_URL`, `S3_FORCE_PATH_STYLE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are removed.
-- The role session name (`media-api`, `media-worker`, `media-e2e-api`, ...) shows in CloudTrail, so app calls can be told apart from the developer's own.
+- The role session name (`media-api`, `media-worker`, `media-e2e-api`, ...) shows in CloudTrail, so app calls can be told apart from the developer's own. It is `AWS_ROLE_SESSION_NAME` in each env schema, defaulting to `media-api` / `media-worker`; the e2e config overrides it.
+- Each SDK client caches its own temporary credentials, so the API (S3 and SQS clients) holds two role sessions. Harmless: one extra `AssumeRole` per client per hour.
+- **Verified on `dev` (tasks 4.1 to 4.3):** CloudTrail shows `AssumeRole` by session `media-api` into `ApiRole` and `media-worker` into `WorkerRole`. A browser upload from `http://localhost:3000` went straight to the landing bucket (204, real CORS), and the job ended `succeeded` with metadata; `not-media.mp4` declared as `video/mp4` ended `failed` with the unsupported-media message after one probe attempt.
+- `ConfigModule` is given a Zod `validate` function, which strips undeclared keys, and only the validated result is copied to `process.env`. Leftover LocalStack keys in a developer's `.env` therefore never reach the SDK (checked in `@nestjs/config` 12.1). Starting an app with `node --env-file=.env` would bypass this, which the project's scripts do not do.
 - Temporary credentials last one hour and are refreshed automatically. The SSO session that backs them lasts as long as the Identity Center setting (8 hours by default).
 - **Alternative:** profiles in `~/.aws/config` with `role_arn` and `source_profile`, which needs no app code. **Rejected:** role ARNs are generated (D3) and change when a role is replaced. Profiles would be per-stage, hand-maintained copies of stack outputs, the very thing D8 avoids.
 

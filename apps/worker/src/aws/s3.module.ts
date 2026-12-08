@@ -2,15 +2,15 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../config/env.schema.js';
+import { awsCredentials } from './aws-credentials.js';
 
 export const S3_CLIENT = Symbol('S3_CLIENT');
 
 type Config = ConfigService<EnvConfig, true>;
 
 /**
- * S3 client configured from env, the same way as in apps/api (design D3).
- * Access keys are passed explicitly when configured: ConfigModule only
- * exposes validated variables, so the SDK would not find them on its own.
+ * S3 client for the stage in env, the same way as in apps/api
+ * (add-aws-dev-environment D6): the worker assumes its own role.
  */
 @Module({
   providers: [
@@ -18,18 +18,17 @@ type Config = ConfigService<EnvConfig, true>;
       provide: S3_CLIENT,
       inject: [ConfigService],
       useFactory: (config: Config): S3Client => {
-        const endpoint = config.get('AWS_ENDPOINT_URL', { infer: true });
-        const accessKeyId = config.get('AWS_ACCESS_KEY_ID', { infer: true });
-        const secretAccessKey = config.get('AWS_SECRET_ACCESS_KEY', {
-          infer: true,
-        });
+        const region = config.get('AWS_REGION', { infer: true });
         return new S3Client({
-          region: config.get('AWS_REGION', { infer: true }),
-          forcePathStyle: config.get('S3_FORCE_PATH_STYLE', { infer: true }),
-          ...(endpoint ? { endpoint } : {}),
-          ...(accessKeyId && secretAccessKey
-            ? { credentials: { accessKeyId, secretAccessKey } }
-            : {}),
+          region,
+          credentials: awsCredentials({
+            region,
+            roleArn: config.get('AWS_ROLE_ARN', { infer: true }),
+            roleSessionName: config.get('AWS_ROLE_SESSION_NAME', {
+              infer: true,
+            }),
+            profile: config.get('AWS_PROFILE', { infer: true }),
+          }),
         });
       },
     },

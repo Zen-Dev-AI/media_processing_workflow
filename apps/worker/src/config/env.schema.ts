@@ -12,13 +12,18 @@ export const EnvSchema = z.object({
   TEMPORAL_NAMESPACE: z.string().min(1).default('default'),
   TEMPORAL_TASK_QUEUE: z.string().min(1).default('media-processing'),
 
-  // AWS SDK (LocalStack locally). Endpoint and access keys are unset on AWS,
-  // where the SDK's default provider chain supplies credentials.
-  AWS_ENDPOINT_URL: z.url().optional(),
+  // AWS SDK (S3) against a deployed stage (add-aws-dev-environment D6).
+  // `pnpm infra:env dev` writes the region, profile, role and resource names.
   AWS_REGION: z.string().min(1).default('us-east-1'),
-  AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
-  AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
-  S3_FORCE_PATH_STYLE: z.stringbool().default(false),
+  /** Profile for the source credentials (the developer's SSO sign-in). */
+  AWS_PROFILE: z.string().min(1).optional(),
+  /** The app's role in the stage; unset to use the default chain as is. */
+  AWS_ROLE_ARN: z
+    .string()
+    .regex(/^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/, 'Must be an IAM role ARN')
+    .optional(),
+  /** Shown in CloudTrail for the app's AWS calls. */
+  AWS_ROLE_SESSION_NAME: z.string().min(2).max(64).default('media-worker'),
   /** Landing bucket uploads arrive in. */
   INGEST_BUCKET: z.string().min(1),
   /** Long-term bucket a job's source file is promoted to. */

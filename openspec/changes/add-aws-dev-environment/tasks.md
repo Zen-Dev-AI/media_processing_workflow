@@ -22,9 +22,9 @@ This change has no contract or database work. It starts with the infrastructure 
 
 ## 4. API and worker: credentials from the stage roles
 
-- [ ] 4.1 API: add `@aws-sdk/credential-providers`, and declare `AWS_PROFILE` and `AWS_ROLE_ARN` in the env schema. Remove `AWS_ENDPOINT_URL`, `S3_FORCE_PATH_STYLE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the schema, `.env.example` and `turbo.json`. Build the S3 and SQS clients' credentials per D6 (role set: temporary credentials with session name `media-api`; role unset: the default chain). Add unit tests for both branches. Verify the tests pass, and with `pnpm infra:env dev` applied, `POST /uploads` plus a form upload of `clip.mp4` against `dev` creates a `queued` job
-- [ ] 4.2 Worker: make the same env and credential changes (session name `media-worker`) with unit tests; verify the tests pass, and the job from 4.1 ends `succeeded` with metadata, its file is in `MediaBucket` under `jobs/<id>/source`, and it is gone from `IngestBucket`
-- [ ] 4.3 Check the web upload form against `dev` in the browser (real CORS from `http://localhost:3000`); verify uploading `clip.mp4` shows the job reaching `succeeded` with its metadata, and `not-media.mp4` declared as `video/mp4` ends `failed` with the unsupported-media message
+- [x] 4.1 API: add `@aws-sdk/credential-providers`, and declare `AWS_PROFILE` and `AWS_ROLE_ARN` in the env schema. Remove `AWS_ENDPOINT_URL`, `S3_FORCE_PATH_STYLE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the schema, `.env.example` and `turbo.json`. Build the S3 and SQS clients' credentials per D6 (role set: temporary credentials with session name `media-api`; role unset: the default chain). Add unit tests for both branches. Verify the tests pass, and with `pnpm infra:env dev` applied, `POST /uploads` plus a form upload of `clip.mp4` against `dev` creates a `queued` job
+- [x] 4.2 Worker: make the same env and credential changes (session name `media-worker`) with unit tests; verify the tests pass, and the job from 4.1 ends `succeeded` with metadata, its file is in `MediaBucket` under `jobs/<id>/source`, and it is gone from `IngestBucket`
+- [x] 4.3 Check the web upload form against `dev` in the browser (real CORS from `http://localhost:3000`); verify uploading `clip.mp4` shows the job reaching `succeeded` with its metadata, and `not-media.mp4` declared as `video/mp4` ends `failed` with the unsupported-media message
 
 ## 5. End-to-end tests against the `e2e` stage
 

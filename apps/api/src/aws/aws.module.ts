@@ -3,57 +3,58 @@ import { SQSClient } from '@aws-sdk/client-sqs';
 import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../config/env.schema.js';
+import {
+  awsCredentials,
+  type AwsCredentialsProvider,
+} from './aws-credentials.js';
 
 export const S3_CLIENT = Symbol('S3_CLIENT');
 export const SQS_CLIENT = Symbol('SQS_CLIENT');
+const AWS_CLIENT_CONFIG = Symbol('AWS_CLIENT_CONFIG');
 
 type Config = ConfigService<EnvConfig, true>;
 
 interface ClientConfig {
   region: string;
-  endpoint?: string;
-  credentials?: { accessKeyId: string; secretAccessKey: string };
+  credentials: AwsCredentialsProvider;
 }
 
 /**
- * Settings shared by every AWS client (LocalStack or AWS). Access keys are
- * passed explicitly when configured: ConfigModule only exposes validated
- * variables, so the SDK would not find them in `process.env` on its own.
- * Without them the SDK's default provider chain applies (an IAM role on AWS).
- */
-function clientConfig(config: Config): ClientConfig {
-  const endpoint = config.get('AWS_ENDPOINT_URL', { infer: true });
-  const accessKeyId = config.get('AWS_ACCESS_KEY_ID', { infer: true });
-  const secretAccessKey = config.get('AWS_SECRET_ACCESS_KEY', { infer: true });
-  return {
-    region: config.get('AWS_REGION', { infer: true }),
-    ...(endpoint ? { endpoint } : {}),
-    ...(accessKeyId && secretAccessKey
-      ? { credentials: { accessKeyId, secretAccessKey } }
-      : {}),
-  };
-}
-
-/**
- * AWS SDK clients configured from env (design D3). The same code talks to
- * LocalStack locally and to AWS in the cloud; only the config differs.
+ * AWS SDK clients for the stage in env (add-aws-dev-environment D6). Both
+ * get their credentials the same way; each client caches its own role
+ * session and refreshes it before it expires.
  */
 @Module({
   providers: [
     {
-      provide: S3_CLIENT,
+      provide: AWS_CLIENT_CONFIG,
       inject: [ConfigService],
-      useFactory: (config: Config): S3Client =>
-        new S3Client({
-          ...clientConfig(config),
-          forcePathStyle: config.get('S3_FORCE_PATH_STYLE', { infer: true }),
-        }),
+      useFactory: (config: Config): ClientConfig => {
+        const region = config.get('AWS_REGION', { infer: true });
+        return {
+          region,
+          credentials: awsCredentials({
+            region,
+            roleArn: config.get('AWS_ROLE_ARN', { infer: true }),
+            roleSessionName: config.get('AWS_ROLE_SESSION_NAME', {
+              infer: true,
+            }),
+            profile: config.get('AWS_PROFILE', { infer: true }),
+          }),
+        };
+      },
+    },
+    {
+      provide: S3_CLIENT,
+      inject: [AWS_CLIENT_CONFIG],
+      useFactory: (clientConfig: ClientConfig): S3Client =>
+        new S3Client(clientConfig),
     },
     {
       provide: SQS_CLIENT,
-      inject: [ConfigService],
-      useFactory: (config: Config): SQSClient =>
-        new SQSClient(clientConfig(config)),
+      inject: [AWS_CLIENT_CONFIG],
+      useFactory: (clientConfig: ClientConfig): SQSClient =>
+        new SQSClient(clientConfig),
     },
   ],
   exports: [S3_CLIENT, SQS_CLIENT],
