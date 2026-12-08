@@ -1,149 +1,138 @@
-import type { APIRequestContext } from '@playwright/test';
-import {
-  type Job,
-  JobListResponseSchema,
-  JobResponseSchema,
-  type JobScenario,
-} from '@repo/contracts/jobs';
+import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/db.fixture.js';
-import { API_URL } from '../setup/env.js';
+import {
+  FINAL_STATUS_TIMEOUT_MS,
+  listJobs,
+  readFixture,
+  uploadFixture,
+} from '../fixtures/uploads.js';
 
-// A failing job retries its processing step (3 attempts with backoff) before it
-// is marked failed, which takes several seconds. Allow for that plus polling.
-const FINAL_STATUS_TIMEOUT_MS = 30_000;
-
-async function createJob(
-  request: APIRequestContext,
-  scenario?: JobScenario,
-): Promise<Job> {
-  const res = await request.post(`${API_URL}/jobs`, {
-    data: scenario ? { scenario } : undefined,
-  });
-  expect(res.status()).toBe(201);
-  return JobResponseSchema.parse(await res.json()).job;
+/** Picks `file` in the upload form and submits it. */
+async function uploadThroughForm(
+  page: Page,
+  file: { name: string; mimeType: string; buffer: Buffer },
+): Promise<void> {
+  await page.getByLabel('Audio or video file').setInputFiles(file);
+  await page.getByRole('button', { name: 'Upload' }).click();
 }
 
-async function listJobs(request: APIRequestContext): Promise<Job[]> {
-  const res = await request.get(`${API_URL}/jobs`);
-  expect(res.status()).toBe(200);
-  return JobListResponseSchema.parse(await res.json()).jobs;
+/** The table row for the job whose source file is `filename`. */
+function rowFor(page: Page, filename: string) {
+  return page.getByTestId(/^job-row-/).filter({ hasText: filename });
 }
 
-/** Polls GET /jobs until the job reaches a final status, then returns it. */
-async function waitForFinalJob(
-  request: APIRequestContext,
-  id: string,
-): Promise<Job> {
-  let job: Job | undefined;
-  await expect
-    .poll(
-      async () => {
-        job = (await listJobs(request)).find((j) => j.id === id);
-        return job?.status;
-      },
-      { timeout: FINAL_STATUS_TIMEOUT_MS },
-    )
-    .toMatch(/^(succeeded|failed)$/);
-  return job!;
-}
-
-test.describe('Jobs walking skeleton', () => {
+test.describe('Jobs page', () => {
   test.beforeEach(async ({ resetDb }) => {
     await resetDb();
   });
 
-  test.describe('API', () => {
-    test('creates a job with no body and processing succeeds', async ({
-      request,
-    }) => {
-      const created = await createJob(request);
-      expect(created.status).toBe('queued');
-      expect(created.errorMessage).toBeNull();
-
-      const job = await waitForFinalJob(request, created.id);
-      expect(job.status).toBe('succeeded');
-      expect(job.errorMessage).toBeNull();
-      expect(job.startedAt).not.toBeNull();
-      expect(job.completedAt).not.toBeNull();
-    });
-
-    test('a job with the fail scenario ends failed with a safe message', async ({
-      request,
-    }) => {
-      const created = await createJob(request, 'fail');
-
-      const job = await waitForFinalJob(request, created.id);
-      expect(job.status).toBe('failed');
-      expect(job.errorMessage).toBe('Simulated processing failure');
-      expect(job.completedAt).not.toBeNull();
-    });
-
-    test('rejects an invalid scenario with 400 and stores no job', async ({
-      request,
-    }) => {
-      const res = await request.post(`${API_URL}/jobs`, {
-        data: { scenario: 'explode' },
-      });
-      expect(res.status()).toBe(400);
-
-      expect(await listJobs(request)).toEqual([]);
-    });
-
-    test('lists jobs newest first', async ({ request }) => {
-      const first = await createJob(request);
-      const second = await createJob(request);
-
-      const jobs = await listJobs(request);
-      expect(jobs.map((j) => j.id)).toEqual([second.id, first.id]);
-    });
+  test('shows the empty state when there are no jobs', async ({ page }) => {
+    await page.goto('/jobs');
+    await expect(page.getByTestId('empty-jobs')).toBeVisible();
   });
 
-  test.describe('Jobs page', () => {
-    test('shows the empty state when there are no jobs', async ({ page }) => {
-      await page.goto('/jobs');
-      await expect(page.getByTestId('empty-jobs')).toBeVisible();
+  test('an uploaded video reaches succeeded with its metadata, without a reload', async ({
+    page,
+  }) => {
+    await page.goto('/jobs');
+    await expect(page.getByTestId('empty-jobs')).toBeVisible();
+
+    await uploadThroughForm(page, {
+      name: 'clip.mp4',
+      mimeType: 'video/mp4',
+      buffer: await readFixture('clip.mp4'),
+    });
+    await expect(
+      page.getByText('Uploaded clip.mp4, processing will start shortly'),
+    ).toBeVisible();
+
+    const row = rowFor(page, 'clip.mp4');
+    await expect(row.getByTestId(/^job-status-/)).toHaveText('succeeded', {
+      timeout: FINAL_STATUS_TIMEOUT_MS,
+    });
+    await expect(row.getByTestId(/^job-metadata-/)).toHaveText(
+      '0:01 · 320x240 · h264 / aac',
+    );
+    await expect(row).toContainText('10.4 KB');
+  });
+
+  test('an audio-only file succeeds with no video', async ({ page }) => {
+    await page.goto('/jobs');
+
+    await uploadThroughForm(page, {
+      name: 'tone.m4a',
+      mimeType: 'audio/mp4',
+      buffer: await readFixture('tone.m4a'),
     });
 
-    test('jobs reach their final status on the page without a reload', async ({
-      page,
-      request,
-    }) => {
-      await page.goto('/jobs');
-      await expect(page.getByTestId('empty-jobs')).toBeVisible();
+    const row = rowFor(page, 'tone.m4a');
+    await expect(row.getByTestId(/^job-status-/)).toHaveText('succeeded', {
+      timeout: FINAL_STATUS_TIMEOUT_MS,
+    });
+    await expect(row.getByTestId(/^job-metadata-/)).toHaveText(
+      '0:01 · audio · aac',
+    );
+  });
 
-      // Created after the page loaded: only polling can bring them in.
-      const succeeding = await createJob(request, 'succeed');
-      const failing = await createJob(request, 'fail');
+  test('rejects a file that is not audio or video in the browser', async ({
+    page,
+    request,
+  }) => {
+    const uploadRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST') {
+        uploadRequests.push(req.url());
+      }
+    });
+    await page.goto('/jobs');
 
-      await expect(page.getByTestId(`job-status-${succeeding.id}`)).toHaveText(
-        'succeeded',
-        { timeout: FINAL_STATUS_TIMEOUT_MS },
-      );
-      await expect(page.getByTestId(`job-status-${failing.id}`)).toHaveText(
-        'failed',
-        { timeout: FINAL_STATUS_TIMEOUT_MS },
-      );
-      await expect(page.getByTestId(`job-error-${failing.id}`)).toHaveText(
-        'Simulated processing failure',
-      );
-      await expect(
-        page.getByTestId(`job-error-${succeeding.id}`),
-      ).not.toBeAttached();
+    await page.getByLabel('Audio or video file').setInputFiles({
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4 not really'),
     });
 
-    test('has no controls to create or change jobs', async ({
-      page,
-      request,
-    }) => {
-      await createJob(request);
-      await page.goto('/jobs');
-      await expect(page.getByTestId('job-table')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveText(
+      'Only audio and video files are accepted',
+    );
+    await expect(page.getByRole('button', { name: 'Upload' })).toBeDisabled();
+    expect(uploadRequests).toEqual([]);
+    expect(await listJobs(request)).toEqual([]);
+  });
 
-      const main = page.getByRole('main');
-      await expect(main.getByRole('button')).toHaveCount(0);
-      await expect(main.getByRole('textbox')).toHaveCount(0);
-      await expect(main.getByRole('checkbox')).toHaveCount(0);
-      await expect(main.locator('form')).toHaveCount(0);
+  test('a failed job shows its error', async ({ page }) => {
+    await page.goto('/jobs');
+
+    // A text file declared as video passes the browser check; the worker
+    // finds no audio or video stream.
+    await uploadThroughForm(page, {
+      name: 'fake video.mp4',
+      mimeType: 'video/mp4',
+      buffer: await readFixture('not-media.mp4'),
     });
+
+    const row = rowFor(page, 'fake video.mp4');
+    await expect(row.getByTestId(/^job-status-/)).toHaveText('failed', {
+      timeout: FINAL_STATUS_TIMEOUT_MS,
+    });
+    await expect(page.getByTestId(/^job-error-/)).toHaveText(
+      'Unsupported media: no audio or video stream found',
+    );
+  });
+
+  test('jobs have no controls to retry, cancel or change them', async ({
+    page,
+    request,
+  }) => {
+    await uploadFixture(request, 'clip.mp4', 'video/mp4');
+    await page.goto('/jobs');
+
+    const table = page.getByTestId('job-table');
+    await expect(table.getByTestId(/^job-row-/)).toHaveCount(1, {
+      timeout: FINAL_STATUS_TIMEOUT_MS,
+    });
+    await expect(table.getByRole('button')).toHaveCount(0);
+    await expect(table.getByRole('link')).toHaveCount(0);
+    await expect(table.locator('input, select, textarea')).toHaveCount(0);
   });
 });

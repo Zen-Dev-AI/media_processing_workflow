@@ -2,7 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 import {
   API_PORT,
   API_URL,
+  TEST_AWS_ENV,
   TEST_DATABASE_URL,
+  TEST_INGEST_QUEUE_URL,
+  TEST_MEDIA_BUCKET,
   TEST_TASK_QUEUE,
   WEB_PORT,
   WEB_URL,
@@ -39,11 +42,15 @@ export default defineConfig({
         DATABASE_URL: TEST_DATABASE_URL,
         CORS_ORIGIN: WEB_URL,
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
+        ...TEST_AWS_ENV,
+        INGEST_QUEUE_URL: TEST_INGEST_QUEUE_URL,
+        INGESTION_ENABLED: 'true',
       },
     },
     {
       // The worker serves no HTTP, so wait for its "polling" log line instead.
-      // It needs the Temporal dev server from `docker compose up`.
+      // It needs Temporal and LocalStack from `docker compose up`, and
+      // ffprobe (FFmpeg) on PATH or at FFPROBE_PATH.
       command:
         'pnpm --filter @repo/worker build && pnpm --filter @repo/worker start',
       wait: { stdout: /Polling task queue/ },
@@ -52,6 +59,9 @@ export default defineConfig({
       env: {
         DATABASE_URL: TEST_DATABASE_URL,
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
+        ...TEST_AWS_ENV,
+        MEDIA_BUCKET: TEST_MEDIA_BUCKET,
+        FFPROBE_PATH: process.env.FFPROBE_PATH ?? 'ffprobe',
       },
     },
     {

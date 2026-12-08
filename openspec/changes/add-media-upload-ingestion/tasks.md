@@ -43,10 +43,10 @@
 
 ## 7. End-to-end tests (`apps/e2e`)
 
-- [ ] 7.1 Pass the e2e buckets and queue (D14) to the e2e API and worker webServer entries, and remove the walking-skeleton `POST /jobs` tests; verify the todos suite still passes
-- [ ] 7.2 Add API tests to `tests/jobs.spec.ts` (or a new `tests/uploads.spec.ts`): upload flow through LocalStack ends `succeeded` with metadata parsed by `JobListResponseSchema`; `POST /uploads` 400 cases; storage rejects a wrong content type and a file larger than requested and no job appears; `not-media.mp4` ends `failed` with the unsupported message; the same S3 event sent twice to `ingest-events-e2e` yields one job; verify `pnpm test:e2e` passes
-- [ ] 7.3 Add browser tests: uploading `clip.mp4` through the form shows the job reaching `succeeded` with its metadata summary without a reload; `tone.m4a` succeeds with no video; a non-audio, non-video file is rejected in the browser with no job created; empty state and failed-job error still shown; verify `pnpm test:e2e` passes
-- [ ] 7.4 Update `docs/testing.md` with the LocalStack and FFmpeg prerequisites, the e2e buckets and queue, the shared test media, and how tests wait for upload events; verify the documented steps run on a fresh `docker compose up -d --wait`
+- [x] 7.1 Pass the e2e buckets and queue (D14) to the e2e API and worker webServer entries, and remove the walking-skeleton `POST /jobs` tests; verify the todos suite still passes
+- [x] 7.2 Add API tests to `tests/jobs.spec.ts` (or a new `tests/uploads.spec.ts`): upload flow through LocalStack ends `succeeded` with metadata parsed by `JobListResponseSchema`; `POST /uploads` 400 cases; storage rejects a wrong content type and a file larger than requested and no job appears; `not-media.mp4` ends `failed` with the unsupported message; the same S3 event sent twice to `ingest-events-e2e` yields one job; verify `pnpm test:e2e` passes
+- [x] 7.3 Add browser tests: uploading `clip.mp4` through the form shows the job reaching `succeeded` with its metadata summary without a reload; `tone.m4a` succeeds with no video; a non-audio, non-video file is rejected in the browser with no job created; empty state and failed-job error still shown; verify `pnpm test:e2e` passes
+- [x] 7.4 Update `docs/testing.md` with the LocalStack and FFmpeg prerequisites, the e2e buckets and queue, the shared test media, and how tests wait for upload events; verify the documented steps run on a fresh `docker compose up -d --wait`
 
 ## 8. Verification
 

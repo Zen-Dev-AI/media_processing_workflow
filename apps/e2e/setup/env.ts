@@ -27,3 +27,29 @@ if (!TEST_DATABASE_NAME.endsWith('_test')) {
     `E2E_DATABASE_URL must point at a database whose name ends in "_test" (got "${TEST_DATABASE_NAME}").`,
   );
 }
+
+// Object storage and upload events (LocalStack from `docker compose up`).
+// The init script creates e2e-only buckets and a queue, so e2e uploads never
+// reach the dev ingestion consumer or the dev buckets, and the reverse.
+export const AWS_ENDPOINT_URL =
+  process.env.E2E_AWS_ENDPOINT_URL ?? 'http://localhost:4566';
+export const TEST_INGEST_BUCKET = 'ingest-e2e';
+export const TEST_MEDIA_BUCKET = 'media-e2e';
+export const TEST_INGEST_QUEUE_URL = `${AWS_ENDPOINT_URL}/000000000000/ingest-events-e2e`;
+
+/** AWS SDK settings for LocalStack, shared by the e2e API and worker. */
+export const TEST_AWS_ENV = {
+  AWS_ENDPOINT_URL,
+  AWS_REGION: 'us-east-1',
+  // LocalStack accepts any credentials; these are not secrets.
+  AWS_ACCESS_KEY_ID: 'test',
+  AWS_SECRET_ACCESS_KEY: 'test',
+  S3_FORCE_PATH_STYLE: 'true',
+  INGEST_BUCKET: TEST_INGEST_BUCKET,
+} as const;
+
+/** Test media shared with the worker's unit tests. */
+export const MEDIA_FIXTURES_DIR = new URL(
+  '../../../test-fixtures/media/',
+  import.meta.url,
+);
