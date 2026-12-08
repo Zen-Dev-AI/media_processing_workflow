@@ -353,7 +353,7 @@ Its implementation is `SqsSetAsideEventQueue`. Both queue ARNs are derived from 
 | `InspectAndRedriveSetAsideEvents` | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`, `sqs:StartMessageMoveTask`, `sqs:ListMessageMoveTasks` | the DLQ                |
 | `ReturnSetAsideEvents`            | `sqs:SendMessage`                                                                                                           | the upload event queue |
 
-`StartMessageMoveTask` runs as the caller and needs delete on the source and send on the destination. The spike ran it with the developer's credentials; `pnpm infra:check-access` confirms the set above is enough for the ApiRole (task 4.2).
+`StartMessageMoveTask` runs as the caller and needs delete on the source and send on the destination. A side effect: the API can now send messages to its own upload event queue. That is acceptable because the API is that queue's only consumer, and it handles any event idempotently. `pnpm infra:check-access` no longer checks that a send is denied; it checks that a send to the dead-letter queue is. The spike ran it with the developer's credentials; `pnpm infra:check-access` confirms the set above is enough for the ApiRole (task 4.2).
 
 - **Settings:** a new API setting, `INGEST_DLQ_URL`, synced from the stack output `IngestDlqUrl` (already exported) by `pnpm infra:env`.
 - **Alternative:** a hand-written redrive (receive from the DLQ, send to the queue, delete). **Rejected:** SQS has done this natively since 2023, and the hand-written loop has its own duplicate and loss windows.

@@ -53,7 +53,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify the assertion tests in `infra/test/` check each statement's exact actions and resources, that the source key pattern is not readable by the API, and the CORS rule per stage.
 
-- [ ] 4.2 Extend `pnpm infra:check-access`:
+- [x] 4.2 Extend `pnpm infra:check-access`:
   - the API may get an output key and is denied the source key and `PutObject` in the media bucket;
   - the API may start a move from the DLQ.
 

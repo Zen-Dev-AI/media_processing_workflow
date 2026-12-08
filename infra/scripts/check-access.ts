@@ -7,6 +7,9 @@
  * `uploads/check-access-…` (not a job ID, so the API ignores their events),
  * DeleteMessage uses a made-up receipt handle, ReceiveMessage hands any
  * message straight back, and everything it stores is removed at the end.
+ * The one lasting effect: starting a move from the dead-letter queue returns
+ * any set-aside events to the upload event queue, exactly as the API's redrive
+ * does (add-processing-pipeline design D11). The API handles them again.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -20,9 +23,12 @@ import {
 } from '@aws-sdk/client-s3';
 import {
   DeleteMessageCommand,
+  GetQueueAttributesCommand,
+  ListMessageMoveTasksCommand,
   ReceiveMessageCommand,
   SendMessageCommand,
   SQSClient,
+  StartMessageMoveTaskCommand,
 } from '@aws-sdk/client-sqs';
 import {
   fromNodeProviderChain,
@@ -37,7 +43,7 @@ import {
   stackNameFor,
   type StageName,
 } from '../lib/config/stages.js';
-import { regionOfQueueUrl } from './app-env.js';
+import { queueArnOfUrl, regionOfQueueUrl } from './app-env.js';
 import {
   type CheckResult,
   classifyError,
@@ -90,6 +96,7 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
   const ingest = outputs['IngestBucketName']!;
   const media = outputs['MediaBucketName']!;
   const queueUrl = outputs['IngestQueueUrl']!;
+  const dlqUrl = outputs['IngestDlqUrl']!;
   const region = regionOfQueueUrl(queueUrl);
   const profile = process.env['AWS_PROFILE'] || 'default';
   const developer = fromNodeProviderChain({ profile });
@@ -114,6 +121,7 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
   const id = `check-access-${randomUUID()}`;
   const uploadKey = `uploads/${id}`;
   const jobKey = `jobs/${id}/source`;
+  const outputKey = `jobs/${id}/outputs/check-access.txt`;
   const missing = randomUUID();
   const body = 'check-access';
   const head = (s3: S3Client, bucket: string, key: string) => () =>
@@ -193,17 +201,6 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
     },
     {
       role: 'ApiRole',
-      action: 'send to the event queue',
-      expected: 'denied',
-      run: () =>
-        apiSqs
-          .send(
-            new SendMessageCommand({ QueueUrl: queueUrl, MessageBody: body }),
-          )
-          .then(() => {}),
-    },
-    {
-      role: 'ApiRole',
       action: 'store outside uploads/ in ingest',
       expected: 'denied',
       run: put(apiS3, ingest, `other/${id}`),
@@ -214,15 +211,86 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
       expected: 'denied',
       run: remove(apiS3, ingest, uploadKey),
     },
+    // (Sending to the event queue is allowed since the redrive: SQS moves
+    // set-aside events as the caller, so the caller needs SendMessage on the
+    // destination. Not checked here, to keep test messages out of the queue.)
     {
       role: 'ApiRole',
-      action: 'read the media bucket',
+      action: 'count set-aside events',
+      expected: 'allowed',
+      run: () =>
+        apiSqs
+          .send(
+            new GetQueueAttributesCommand({
+              QueueUrl: dlqUrl,
+              AttributeNames: ['ApproximateNumberOfMessages'],
+            }),
+          )
+          .then(() => {}),
+    },
+    {
+      role: 'ApiRole',
+      action: 'peek at set-aside events',
+      expected: 'allowed',
+      run: () =>
+        apiSqs
+          .send(
+            new ReceiveMessageCommand({
+              QueueUrl: dlqUrl,
+              MaxNumberOfMessages: 1,
+              WaitTimeSeconds: 0,
+              VisibilityTimeout: 0,
+            }),
+          )
+          .then(() => {}),
+    },
+    {
+      role: 'ApiRole',
+      action: 'list moves from the dead-letter queue',
+      expected: 'allowed',
+      run: () =>
+        apiSqs
+          .send(
+            new ListMessageMoveTasksCommand({
+              SourceArn: queueArnOfUrl(dlqUrl),
+            }),
+          )
+          .then(() => {}),
+    },
+    {
+      role: 'ApiRole',
+      action: 'move set-aside events back to the event queue',
+      expected: 'allowed',
+      // A move already running is refused, but only after access is checked.
+      allowedErrors: ['UnsupportedOperation'],
+      run: () =>
+        apiSqs
+          .send(
+            new StartMessageMoveTaskCommand({
+              SourceArn: queueArnOfUrl(dlqUrl),
+              DestinationArn: queueArnOfUrl(queueUrl),
+            }),
+          )
+          .then(() => {}),
+    },
+    {
+      role: 'ApiRole',
+      action: 'send to the dead-letter queue',
+      expected: 'denied',
+      run: () =>
+        apiSqs
+          .send(new SendMessageCommand({ QueueUrl: dlqUrl, MessageBody: body }))
+          .then(() => {}),
+    },
+    {
+      role: 'ApiRole',
+      action: 'read a job source in the media bucket',
       expected: 'denied',
       run: head(apiS3, media, jobKey),
     },
     {
       role: 'ApiRole',
-      action: 'store in the media bucket',
+      action: 'store a job source in the media bucket',
       expected: 'denied',
       run: put(apiS3, media, jobKey),
     },
@@ -247,6 +315,31 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
       action: 'HEAD a job file',
       expected: 'allowed',
       run: head(workerS3, media, jobKey),
+    },
+    {
+      role: 'WorkerRole',
+      action: 'store a job output',
+      expected: 'allowed',
+      run: put(workerS3, media, outputKey),
+    },
+    {
+      role: 'ApiRole',
+      action: 'read a job output via signed HTTPS URL',
+      expected: 'allowed',
+      run: async () => {
+        const url = await getSignedUrl(
+          apiS3,
+          new GetObjectCommand({ Bucket: media, Key: outputKey }),
+          { expiresIn: 60 },
+        );
+        return classifyStatus((await fetch(url)).status);
+      },
+    },
+    {
+      role: 'ApiRole',
+      action: 'store a job output',
+      expected: 'denied',
+      run: put(apiS3, media, `${outputKey}-api`),
     },
     {
       role: 'WorkerRole',
@@ -346,6 +439,7 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
     // The worker may not delete job files, so clean up as the developer.
     await Promise.allSettled([
       remove(developerS3, media, jobKey)(),
+      remove(developerS3, media, outputKey)(),
       remove(developerS3, ingest, uploadKey)(),
     ]);
   }

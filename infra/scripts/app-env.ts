@@ -11,6 +11,7 @@ const REQUIRED_OUTPUTS = [
   'IngestBucketName',
   'MediaBucketName',
   'IngestQueueUrl',
+  'IngestDlqUrl',
   'ApiRoleArn',
   'WorkerRoleArn',
 ] as const;
@@ -56,6 +57,7 @@ export function appEnvFor(
       AWS_ROLE_ARN: get('ApiRoleArn'),
       INGEST_BUCKET: get('IngestBucketName'),
       INGEST_QUEUE_URL: get('IngestQueueUrl'),
+      INGEST_DLQ_URL: get('IngestDlqUrl'),
     },
     worker: {
       ...shared,
@@ -64,6 +66,20 @@ export function appEnvFor(
       MEDIA_BUCKET: get('MediaBucketName'),
     },
   };
+}
+
+/**
+ * `https://sqs.<region>.amazonaws.com/<account>/<name>` ->
+ * `arn:aws:sqs:<region>:<account>:<name>` (standard AWS partition).
+ */
+export function queueArnOfUrl(queueUrl: string): string {
+  const match =
+    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com\/(\d{12})\/([\w-]+)$/.exec(
+      queueUrl,
+    );
+  if (!match) throw new Error(`Not an SQS queue URL: ${queueUrl}`);
+  const [, region, account, name] = match;
+  return `arn:aws:sqs:${region}:${account}:${name}`;
 }
 
 /** `https://sqs.<region>.amazonaws.com/<account>/<name>` -> `<region>`. */

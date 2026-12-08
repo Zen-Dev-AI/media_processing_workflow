@@ -1,6 +1,7 @@
 import {
   appEnvFor,
   MissingStageOutputsError,
+  queueArnOfUrl,
   regionOfQueueUrl,
 } from '../../scripts/app-env.js';
 
@@ -25,6 +26,7 @@ describe('appEnvFor', () => {
         AWS_ROLE_ARN: 'arn:aws:iam::111122223333:role/api',
         INGEST_BUCKET: 'dev-ingest',
         INGEST_QUEUE_URL: QUEUE_URL,
+        INGEST_DLQ_URL: `${QUEUE_URL}-dlq`,
       },
       worker: {
         AWS_REGION: 'us-east-1',
@@ -61,6 +63,24 @@ describe('appEnvFor', () => {
     expect(() =>
       appEnvFor({ 'MediaIngestion-dev': partial }, 'dev', 'default'),
     ).toThrow('MediaIngestion-dev outputs lack ApiRoleArn.');
+  });
+});
+
+describe('queueArnOfUrl', () => {
+  it('builds the queue ARN from its URL', () => {
+    expect(
+      queueArnOfUrl(
+        'https://sqs.us-east-1.amazonaws.com/111122223333/MediaIngestion-dev-IngestDlq-AbC123',
+      ),
+    ).toBe(
+      'arn:aws:sqs:us-east-1:111122223333:MediaIngestion-dev-IngestDlq-AbC123',
+    );
+  });
+
+  it('rejects anything else', () => {
+    expect(() => queueArnOfUrl('http://localhost:4566/000/q')).toThrow(
+      'Not an SQS queue URL',
+    );
   });
 });
 
