@@ -1,29 +1,61 @@
-import { ApiErrorResponseSchema } from '@repo/contracts/errors';
-import ky from 'ky';
-import { apiUrl } from '~/lib/config';
+import { session } from '~/auth/session';
+import { baseApi } from './http';
+
+let onSignedOut: () => void = () => {};
 
 /**
- * Shared ky instance for every API module in this folder.
- *
- * Non-2xx responses throw ky's `HTTPError`. When the body matches the API's
- * error contract, its `message` replaces ky's generic one, so callers can
- * show `error.message` directly.
+ * What to do when a request's sign-in has ended (refresh failed): the router
+ * sends the user to the sign-in page. Set once in `router.tsx`.
  */
-export const api = ky.create({
-  prefixUrl: apiUrl,
-  retry: 0,
+export function setSignedOutHandler(handler: () => void): void {
+  onSignedOut = handler;
+}
+
+/**
+ * Shared ky instance for every API module in this folder (except `./auth`).
+ *
+ * - Sends the in-memory access token as `Authorization: Bearer ...`.
+ * - On 401 (usually an access token that expired after 15 minutes), refreshes
+ *   once with the refresh cookie and retries the request with the new token.
+ *   Concurrent 401s share one refresh (`session.refresh()` is single-flight).
+ * - If the refresh fails, the session is cleared and `onSignedOut` runs.
+ * - Never sends cookies: only the token endpoints do.
+ *
+ * Error bodies become `error.message` as described in `./http`.
+ */
+export const api = baseApi.extend({
   hooks: {
-    beforeError: [
-      async (error) => {
-        const body: unknown = await error.response
-          .clone()
-          .json()
-          .catch(() => undefined);
-        const parsed = ApiErrorResponseSchema.safeParse(body);
-        if (parsed.success) {
-          error.message = parsed.data.message;
+    beforeRequest: [
+      (request) => {
+        const token = session.accessToken;
+        if (token) {
+          request.headers.set('authorization', `Bearer ${token}`);
         }
-        return error;
+      },
+    ],
+    afterResponse: [
+      async (request, _options, response) => {
+        if (response.status !== 401) {
+          return;
+        }
+        const sentToken = request.headers.get('authorization');
+        // Another request may already have refreshed since this one left.
+        const current = session.accessToken;
+        const refreshed =
+          current && `Bearer ${current}` !== sentToken
+            ? true
+            : await session.refresh();
+        if (!refreshed || !session.accessToken) {
+          onSignedOut();
+          return;
+        }
+        const retry = new Request(request, {
+          headers: new Headers(request.headers),
+        });
+        retry.headers.set('authorization', `Bearer ${session.accessToken}`);
+        // Plain fetch: one retry, no second refresh. A 401 here is returned
+        // as is and becomes an HTTPError for the caller.
+        return fetch(retry);
       },
     ],
   },
