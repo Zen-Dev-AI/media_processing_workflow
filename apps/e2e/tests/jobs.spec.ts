@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, test } from '../fixtures/db.fixture.js';
+import { expect, test } from '../fixtures/auth.fixture.js';
 import {
   FINAL_STATUS_TIMEOUT_MS,
   listJobs,
@@ -22,10 +22,6 @@ function rowFor(page: Page, filename: string) {
 }
 
 test.describe('Jobs page', () => {
-  test.beforeEach(async ({ resetDb }) => {
-    await resetDb();
-  });
-
   test('shows the empty state when there are no jobs', async ({ page }) => {
     await page.goto('/jobs');
     await expect(page.getByTestId('empty-jobs')).toBeVisible();
@@ -80,7 +76,10 @@ test.describe('Jobs page', () => {
   }) => {
     const uploadRequests: string[] = [];
     page.on('request', (req) => {
-      if (req.method() === 'POST') {
+      if (
+        req.method() === 'POST' &&
+        new URL(req.url()).pathname === '/uploads'
+      ) {
         uploadRequests.push(req.url());
       }
     });

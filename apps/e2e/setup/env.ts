@@ -20,6 +20,12 @@ export const TEST_DATABASE_URL =
 export const TEST_TASK_QUEUE =
   process.env.E2E_TEMPORAL_TASK_QUEUE ?? 'media-processing-e2e';
 
+/**
+ * Signing key for the suite's API. A fixed test value: it signs only tokens
+ * for throwaway users in the test database.
+ */
+export const E2E_JWT_SECRET = 'e2e-only-jwt-secret-not-for-real-use-0123456789';
+
 /** Name of the test database, from the last segment of its URL. */
 export const TEST_DATABASE_NAME = new URL(TEST_DATABASE_URL).pathname.slice(1);
 

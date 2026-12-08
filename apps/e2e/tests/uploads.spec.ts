@@ -1,5 +1,5 @@
 import { MAX_UPLOAD_BYTES } from '@repo/contracts/uploads';
-import { expect, test } from '../fixtures/db.fixture.js';
+import { expect, test } from '../fixtures/auth.fixture.js';
 import {
   listJobs,
   postToStorage,
@@ -20,10 +20,6 @@ import { API_URL } from '../setup/env.js';
 const NO_JOB_WAIT_MS = 5_000;
 
 test.describe('Uploads and ingestion (API)', () => {
-  test.beforeEach(async ({ resetDb }) => {
-    await resetDb();
-  });
-
   test('an uploaded video becomes a job that succeeds with its metadata', async ({
     request,
   }) => {
@@ -100,7 +96,6 @@ test.describe('Uploads and ingestion (API)', () => {
     });
     expect(
       await postToStorage(
-        request,
         typed.upload,
         { name: 'clip.mp4', mimeType: 'video/webm', buffer: clip },
         { 'Content-Type': 'video/webm' },
@@ -114,7 +109,7 @@ test.describe('Uploads and ingestion (API)', () => {
       sizeBytes: 100,
     });
     expect(
-      await postToStorage(request, sized.upload, {
+      await postToStorage(sized.upload, {
         name: 'clip.mp4',
         mimeType: 'video/mp4',
         buffer: clip,

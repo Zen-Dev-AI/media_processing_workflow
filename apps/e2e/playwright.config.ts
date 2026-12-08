@@ -3,6 +3,7 @@ import {
   API_PORT,
   API_URL,
   apiAwsEnv,
+  E2E_JWT_SECRET,
   loadE2eStage,
   TEST_DATABASE_URL,
   TEST_TASK_QUEUE,
@@ -48,6 +49,12 @@ export default defineConfig({
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
         ...apiAwsEnv(stage),
         INGESTION_ENABLED: 'true',
+        // A test-only signing key: the suite's tokens never leave this run.
+        JWT_SECRET: E2E_JWT_SECRET,
+        // Every test signs up and signs in from one IP, so the per-IP default
+        // limit is raised; the per-account limit stays as in production, and
+        // each test uses its own email.
+        THROTTLE_LIMIT: '100000',
       },
     },
     {

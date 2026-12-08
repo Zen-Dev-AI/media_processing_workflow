@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
-import { expect, type APIRequestContext } from '@playwright/test';
+import {
+  type APIRequestContext,
+  expect,
+  request as playwrightRequest,
+} from '@playwright/test';
 import { type Job, JobListResponseSchema } from '@repo/contracts/jobs';
 import {
   type CreateUploadRequest,
@@ -44,18 +48,25 @@ export async function requestUpload(
 /**
  * Posts `file` to storage with a signed form, as the browser does. `fields`
  * overrides let a test break the signed conditions. Returns the HTTP status.
+ *
+ * Uses its own request context: the signed form is the only credential, and
+ * storage rejects a form post that also carries the API's bearer header.
  */
 export async function postToStorage(
-  request: APIRequestContext,
   upload: CreateUploadResponse['upload'],
   file: { name: string; mimeType: string; buffer: Buffer },
   fields: Record<string, string> = {},
 ): Promise<number> {
-  const res = await request.post(upload.url, {
-    // Fields first, the file last: storage ignores fields after the file.
-    multipart: { ...upload.fields, ...fields, file },
-  });
-  return res.status();
+  const storage = await playwrightRequest.newContext();
+  try {
+    const res = await storage.post(upload.url, {
+      // Fields first, the file last: storage ignores fields after the file.
+      multipart: { ...upload.fields, ...fields, file },
+    });
+    return res.status();
+  } finally {
+    await storage.dispose();
+  }
 }
 
 /** Requests an upload for a fixture and uploads it. Returns the job id. */
@@ -71,7 +82,7 @@ export async function uploadFixture(
     contentType,
     sizeBytes: buffer.length,
   });
-  const status = await postToStorage(request, upload, {
+  const status = await postToStorage(upload, {
     name: filename,
     mimeType: contentType,
     buffer,
