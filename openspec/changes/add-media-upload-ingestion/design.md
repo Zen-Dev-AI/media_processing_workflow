@@ -66,7 +66,10 @@ Current state, from the archived walking skeleton (`openspec/changes/archive/202
 
 ### D1. LocalStack provides S3 and SQS locally
 
-A `localstack` service in `docker-compose.yml` (image `localstack/localstack`, pinned to the version proven in the spike), port 4566, `SERVICES=s3,sqs`, with `LOCALSTACK_AUTH_TOKEN` read from the root `.env`. Since March 2026 the LocalStack image requires a (free) account token.
+A `localstack` service in `docker-compose.yml` (image `localstack/localstack:2026.11.2`, the version proven in the spike), port 4566, `SERVICES=s3,sqs,sts`, with `LOCALSTACK_AUTH_TOKEN` read from the root `.env`. Since March 2026 the LocalStack image requires a (free) account token.
+
+- `sts` is required even though the apps never call it: LocalStack uses it internally to deliver S3 event notifications. Without it, uploads succeed but no event reaches SQS (found in the spike).
+- State is not persisted. Buckets and queues are recreated by the init script on every start, and uploaded files are lost on restart. Jobs whose source files are gone after a restart keep their recorded metadata. Persistence is not worth the setup for local use.
 
 - **Alternatives:**
   - (a) MinIO: the community edition no longer publishes images and its repository was archived in February 2026 with unpatched CVEs.
@@ -77,7 +80,7 @@ A `localstack` service in `docker-compose.yml` (image `localstack/localstack`, p
 
 ### D2. An init script creates every bucket and queue; the apps never create infrastructure
 
-A shell script mounted at `/etc/localstack/init/ready.d/` runs `awslocal` once LocalStack is ready. It is idempotent, so it can run on every start. For each environment (`dev`, `e2e`) it creates:
+A shell script, `docker/localstack/ready.d/01-media-ingestion.sh`, is mounted at `/etc/localstack/init/ready.d/` and runs once LocalStack is ready. It is idempotent, so it can run on every start. It calls the plain `aws` CLI with `--endpoint-url`, because `awslocal` is deprecated and prints a large warning on every call. JSON attribute values are built with `python3`, since the image has no `jq`. The compose health check reads `/_localstack/init/ready` with Python (the image has no `curl`), and reports healthy only once every init script has succeeded. For each environment (`dev`, `e2e`) it creates:
 
 | Resource          | dev                         | e2e                                 | Settings                                                                                       |
 | ----------------- | --------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -370,6 +373,25 @@ The ffmpeg commands that generated them are documented next to them.
 - ffprobe can read a signed GET URL from LocalStack.
 
 Record the LocalStack version used and the results here, as with archived D7.
+
+**Spike result (2026-12-08): all checks pass with `localstack/localstack:2026.11.2`, `@aws-sdk/*` 3.1186.0 and ffprobe 9.1.**
+
+| Check | Result |
+|---|---|
+| Valid signed POST (D5 conditions) | `204`; the object is stored at `uploads/<jobId>` |
+| `Content-Type` field different from the policy | `403 AccessDenied` |
+| File larger than the declared size | `400 EntityTooLarge` |
+| Permission used after it expired | `403 AccessDenied` |
+| `key` field changed to another id | `403 AccessDenied` |
+| Event on SQS | one message per accepted upload, none for rejected ones; `eventName` is `ObjectCreated:Post`; `s3.bucket.name`, `s3.object.key` and `s3.object.size` as expected; `ApproximateReceiveCount` is returned |
+| `s3:TestEvent` | sent to the queue when the notification is configured, so the consumer must ignore it (as D6 plans) |
+| HEAD | returns `ContentLength`, `ContentType` and `Metadata["original-filename"]` (URL-encoded as sent, e.g. `my%20clip%20%C3%BC.mp4`) |
+| ffprobe on a signed GET URL | reads both streams through `http://localhost:4566/...` with `-protocol_whitelist http,https,tcp,tls` |
+
+Findings that changed the setup:
+
+- `SERVICES` must include `sts` (see D1).
+- Queue URLs returned by LocalStack use the host `sqs.us-east-1.localhost.localstack.cloud:4566`. The `http://localhost:4566/000000000000/<queue>` form in D14 also works and avoids depending on that DNS name.
 
 ## Risks / Trade-offs
 

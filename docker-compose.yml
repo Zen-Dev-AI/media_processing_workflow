@@ -56,6 +56,41 @@ services:
       timeout: 5s
       retries: 10
 
+  # LocalStack: local S3 + SQS for media uploads and upload events. Needs a
+  # free LocalStack account token in the root .env (never committed).
+  # State is not persisted: buckets and queues are recreated by the init
+  # script on every start, and uploaded files are lost on restart.
+  # See openspec/changes/add-media-upload-ingestion/design.md (D1, D2).
+  localstack:
+    image: localstack/localstack:2026.11.2
+    restart: unless-stopped
+    environment:
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:?Set LOCALSTACK_AUTH_TOKEN in .env (see docs/running-locally.md)}
+      # sts: LocalStack uses it internally to deliver S3 event notifications.
+      SERVICES: s3,sqs,sts
+      AWS_DEFAULT_REGION: us-east-1
+      # For the aws CLI inside the container (init script and manual
+      # inspection). LocalStack accepts any credentials; these are not secrets.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    ports:
+      - '${LOCALSTACK_PORT:-4566}:4566'
+    volumes:
+      - ./docker/localstack/ready.d:/etc/localstack/init/ready.d:ro
+    healthcheck:
+      # Healthy only once every ready.d init script has succeeded. The image has
+      # no curl, so this uses its Python.
+      test:
+        [
+          'CMD',
+          'python3',
+          '-c',
+          'import json,sys,urllib.request; r=json.load(urllib.request.urlopen("http://localhost:4566/_localstack/init/ready")); sys.exit(0 if r["completed"] and all(s["state"]=="SUCCESSFUL" for s in r["scripts"]) else 1)',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
 volumes:
   pgdata:
   temporaldata:
