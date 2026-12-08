@@ -18,7 +18,7 @@ The order follows the vertical slice (contracts, db, api, web, e2e), after a spi
 
 ## 4. Database
 
-- [ ] 4.1 In `packages/db`, add the `users` table (D7: uuid id, unique normalized email, password hash, created at) and the `refresh_tokens` table (D3 columns, `user_id` referencing `users` with cascade delete, indexes on family id, user id and family expiry), remove `todos`, and generate one migration with `pnpm db:generate`. Update the truncate list in `@repo/db/testing` and `apps/e2e/fixtures/db.fixture.ts` to the new tables. Verify the generated SQL drops `todos` and creates both tables, `pnpm db:migrate` applies it to the dev database, and the db and api unit tests (PGlite) pass
+- [x] 4.1 In `packages/db`, add the `users` table (D7: uuid id, unique normalized email, password hash, created at) and the `refresh_tokens` table (D3 columns, `user_id` referencing `users` with cascade delete, indexes on family id, user id and family expiry), remove `todos`, and generate one migration with `pnpm db:generate`. Update the truncate list in `@repo/db/testing` and `apps/e2e/fixtures/db.fixture.ts` to the new tables. Verify the generated SQL drops `todos` and creates both tables, `pnpm db:migrate` applies it to the dev database, and the db and api unit tests (PGlite) pass
 
 ## 5. API
 

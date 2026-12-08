@@ -30,7 +30,7 @@ export async function createTestDb(): Promise<TestDb> {
     db,
     reset: async () => {
       await db.execute(
-        sql`TRUNCATE TABLE jobs, todos RESTART IDENTITY CASCADE`,
+        sql`TRUNCATE TABLE jobs, refresh_tokens, users RESTART IDENTITY CASCADE`,
       );
     },
     close: () => client.close(),

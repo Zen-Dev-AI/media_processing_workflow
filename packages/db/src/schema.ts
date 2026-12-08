@@ -7,25 +7,60 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
 
-export const todos = pgTable('todos', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  title: varchar('title', { length: 200 }).notNull(),
-  description: text('description'),
-  completed: boolean('completed').notNull().default(false),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+// A user account (openspec/changes/add-authentication/design.md, D7). The
+// email is stored normalized (trimmed, NFC, lower-case) by the API, so the
+// unique index makes addresses case-insensitively unique.
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    email: text('email').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [uniqueIndex('users_email_idx').on(table.email)],
+);
 
-export type TodoRecord = typeof todos.$inferSelect;
-export type NewTodoRecord = typeof todos.$inferInsert;
+export type UserRecord = typeof users.$inferSelect;
+export type NewUserRecord = typeof users.$inferInsert;
+
+// Rotating refresh tokens (D3): one row per issued token, matching the
+// package's `RefreshTokenRecord`. `id` is the token's SHA-256, never the token.
+// Revoking a family marks every row in it; a family counts as revoked when any
+// of its rows is, which also covers tokens saved into it afterwards.
+export const refreshTokens = pgTable(
+  'refresh_tokens',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    familyExpiresAt: timestamp('family_expires_at', {
+      withTimezone: true,
+    }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revoked: boolean('revoked').notNull().default(false),
+    claims: jsonb('claims').$type<Record<string, unknown>>(),
+  },
+  (table) => [
+    index('refresh_tokens_family_id_idx').on(table.familyId),
+    index('refresh_tokens_user_id_idx').on(table.userId),
+    index('refresh_tokens_family_expires_at_idx').on(table.familyExpiresAt),
+  ],
+);
+
+export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
+export type NewRefreshTokenRow = typeof refreshTokens.$inferInsert;
 
 // A processing job. `id` is also the Temporal workflow ID. Postgres is the
 // source of truth for status; the worker's activities update it with guarded
