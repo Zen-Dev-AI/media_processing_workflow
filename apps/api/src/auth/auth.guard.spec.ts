@@ -1,37 +1,19 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { TokenService } from '@nestjs/authentication';
 import {
-  Global,
   type INestApplication,
   Injectable,
-  Module,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
-import { Test } from '@nestjs/testing';
 import { createTestDb, type TestDb } from '@repo/db/testing';
-import { ZodValidationPipe } from 'nestjs-zod';
 import { vi } from 'vitest';
-import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter.js';
-import { validateEnv } from '../config/env.schema.js';
-import { DRIZZLE_DB } from '../db/database.module.js';
 import { HealthController } from '../health/health.controller.js';
 import { JobsController } from '../jobs/jobs.controller.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { UploadsController } from '../uploads/uploads.controller.js';
 import { UploadsService } from '../uploads/uploads.service.js';
-import { AuthModule } from './auth.module.js';
+import { createAuthTestApp, TEST_JWT_SECRET } from './auth-test-app.factory.js';
 import { UsersRepository } from './users.repository.js';
-
-const SECRET = 'test-secret-that-is-at-least-32-bytes-long';
-
-const env = {
-  NODE_ENV: 'test',
-  INGEST_BUCKET: 'ingest-bucket',
-  INGEST_QUEUE_URL: 'https://sqs.us-east-1.amazonaws.com/000000000000/q',
-  JWT_SECRET: SECRET,
-};
 
 // Stands in for the ingestion consumer: a provider that starts on bootstrap
 // in the same app as the global authentication guard.
@@ -58,37 +40,14 @@ describe('authentication guard', () => {
   beforeAll(async () => {
     testDb = await createTestDb();
 
-    @Global()
-    @Module({
-      providers: [{ provide: DRIZZLE_DB, useValue: testDb.db }],
-      exports: [DRIZZLE_DB],
-    })
-    class TestDatabaseModule {}
-
-    const moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({
-          isGlobal: true,
-          ignoreEnvFile: true,
-          // The test env only, never the process's or apps/api/.env.
-          validate: () => validateEnv(env),
-        }),
-        TestDatabaseModule,
-        AuthModule,
-      ],
+    ({ app, baseUrl } = await createAuthTestApp(testDb, {
       controllers: [HealthController, JobsController, UploadsController],
       providers: [
         { provide: JobsService, useValue: { list } },
         { provide: UploadsService, useValue: { create } },
         FakeIngestionConsumer,
-        { provide: APP_FILTER, useClass: AllExceptionsFilter },
-        { provide: APP_PIPE, useClass: ZodValidationPipe },
       ],
-    }).compile();
-
-    app = moduleRef.createNestApplication({ logger: false });
-    await app.listen(0, '127.0.0.1');
-    baseUrl = await app.getUrl();
+    }));
     tokens = app.get(TokenService);
     users = app.get(UsersRepository);
   });
@@ -104,8 +63,7 @@ describe('authentication guard', () => {
     list.mockResolvedValue({ jobs: [] });
     create.mockResolvedValue({
       jobId: randomUUID(),
-      url: 'https://ingest.example/upload',
-      fields: {},
+      upload: { url: 'https://ingest.example/upload', fields: {} },
       expiresAt: new Date().toISOString(),
     });
   });
@@ -224,7 +182,7 @@ describe('authentication guard', () => {
 function resign(
   token: string,
   claims: Record<string, unknown>,
-  secret = SECRET,
+  secret = TEST_JWT_SECRET,
 ): string {
   const [header, payload] = token.split('.') as [string, string];
   const body = {

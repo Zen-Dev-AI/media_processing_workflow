@@ -1,11 +1,17 @@
 import { AuthenticationModule } from '@nestjs/authentication';
-import { Module } from '@nestjs/common';
+import {
+  type MiddlewareConsumer,
+  Module,
+  type NestModule,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import cookieParser from 'cookie-parser';
 import type { EnvConfig } from '../config/env.schema.js';
 import './auth-types.js';
 import { AuthController } from './auth.controller.js';
 import { DrizzleRefreshTokenStore } from './drizzle-refresh-token.store.js';
 import { JwtAuthProvider } from './jwt-auth.provider.js';
+import { RefreshCookie } from './refresh-cookie.js';
 import { UsersRepository } from './users.repository.js';
 
 /**
@@ -34,7 +40,18 @@ import { UsersRepository } from './users.repository.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [UsersRepository, DrizzleRefreshTokenStore, JwtAuthProvider],
+  providers: [
+    UsersRepository,
+    DrizzleRefreshTokenStore,
+    JwtAuthProvider,
+    RefreshCookie,
+  ],
   exports: [UsersRepository],
 })
-export class AuthModule {}
+export class AuthModule implements NestModule {
+  // Only the auth routes read cookies (the refresh token's); the rest of the
+  // API authenticates with the bearer header alone.
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(cookieParser()).forRoutes(AuthController);
+  }
+}

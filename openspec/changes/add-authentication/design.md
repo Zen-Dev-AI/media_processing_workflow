@@ -77,7 +77,7 @@ The package returns the refresh token in the response body. Our auth controller 
 
 - **`Path=/auth/token`** keeps the cookie off `GET /jobs` and every other call (specs: "Other API calls do not carry it"). It also rules out the `__Host-` prefix, which requires `Path=/`; `__Secure-` still guarantees the cookie was set over a secure connection.
 - **`SameSite=Strict`**: the web app and API are same-site, so nothing legitimate is lost.
-- **`Secure` on `http://localhost`:** Chromium and Firefox treat localhost as a secure origin. A `COOKIE_SECURE` setting (default true) exists for LAN testing over plain HTTP, mirroring the package's own `cookie.secure` option.
+- **`Secure` on `http://localhost`:** Chromium and Firefox treat localhost as a secure origin. A `COOKIE_SECURE` setting (default true) exists for LAN testing over plain HTTP, mirroring the package's own `cookie.secure` option. Browsers refuse a `__Secure-` cookie that is not `Secure`, so with `COOKIE_SECURE=false` the cookie is named `media-refresh`, without the prefix.
 - **Reading the cookie:** Express does not parse cookies and the package exports no helper (D11), so the API adds `cookie-parser`.
 - **The web app calls only the auth endpoints with `credentials: 'include'`**, so no other request even asks the browser for cookies.
 - **Alternatives:**
