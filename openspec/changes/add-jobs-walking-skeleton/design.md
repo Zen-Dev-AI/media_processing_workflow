@@ -91,7 +91,7 @@ An update that matches no row is a no-op, not an error. `updatedAt` is set on ev
 
 ### D5. Workflow ID = job ID, started by workflow type name
 
-The API starts `processJob` by name (a string constant in `@repo/contracts`), with workflow ID equal to the job id and the "fail if already started" conflict policy. Its input schema (`ProcessJobInput = { jobId, scenario }`) lives in `@repo/contracts` and is validated by the workflow's first activity call, not by the workflow itself, since Zod parsing in the sandbox adds bundle weight for no benefit.
+The API starts `processJob` by name (a string constant in `@repo/contracts`), with workflow ID equal to the job id, the "fail" conflict policy (no second run while one is in progress) and the "reject duplicate" reuse policy (no new run after one has closed). Its input schema (`ProcessJobInput = { jobId, scenario }`) lives in `@repo/contracts` and is validated by the API's `JobWorkflowStarter` before starting, not inside the workflow, since Zod in the workflow sandbox adds bundle weight for no benefit.
 
 - **Alternatives:** (a) a shared `@repo/workflows` package so the API can import the workflow function for full type inference: one more package and dependency rule, and the API's build would pull in workflow code. (b) a random workflow ID stored on the job: needs another column and loses idempotency.
 - **Why:** using the job id gives "one processing run per job" for free and makes Temporal UI lookups trivial. Typing by name plus a shared input type is enough type safety at this size.
@@ -152,6 +152,8 @@ apps/worker/src/
 
 The workflow catches any failure, calls `markFailed` with the failure's message, then rethrows so Temporal also marks the run failed and the two views agree. Full details (stack, attempts) stay in Temporal's event history.
 
+The workflow start in `POST /jobs` has a 5-second deadline (`START_DEADLINE_MS`). Without it, the Temporal client's own gRPC retry (10 attempts, backoff up to 5s) held the request for about 21 seconds when Temporal was down; with it the caller gets 503 in about 5 seconds. A normal start takes milliseconds, and the first start after Temporal comes back took about 3 seconds. (A shorter `connectTimeout` on the connection was tried first and made no difference, because the delay is in the call's retries, not the connect.)
+
 `markFailed` itself makes the message safe before storing it: first non-empty line only, whitespace collapsed, truncated to `JOB_ERROR_MESSAGE_MAX_LENGTH` (500, in `@repo/contracts`). Doing this in the activity rather than the workflow puts the check where the data is written, so no caller can store a stack trace, and keeps `@repo/contracts` (and Zod) out of the workflow bundle.
 
 ### D10. Data model
@@ -187,7 +189,7 @@ New env vars, validated by each app's Zod env schema: `TEMPORAL_ADDRESS` (defaul
 
 ### D13. Database-backed unit tests run on PGlite
 
-Code whose correctness lives in SQL, starting with the guarded status writes (D4), is unit tested against PGlite (`@electric-sql/pglite`, Postgres compiled to WebAssembly) through Drizzle's PGlite driver. A test file creates one in-memory instance in `beforeAll`, applies the real migrations from `@repo/db`, and truncates tables in `beforeEach`. The helper lives in `src/testing/` and is excluded from the build.
+Code whose correctness lives in SQL, starting with the guarded status writes (D4), is unit tested against PGlite (`@electric-sql/pglite`, Postgres compiled to WebAssembly) through Drizzle's PGlite driver. A test file creates one in-memory instance in `beforeAll`, applies the real migrations from `@repo/db`, and truncates tables in `beforeEach`. The helper is shared as `@repo/db/testing` (`createTestDb()`), with PGlite as an optional peer dependency of `@repo/db` and a devDependency of each app whose tests use it.
 
 - **Alternatives:** (a) mock Drizzle's query builder, as the template's todos tests do: no dependencies, but no SQL runs, so the guard (the whole point of D4) cannot be tested. (b) the Docker test database `app_db_test`: real Postgres, but `pnpm test` would then need `docker compose up`, unlike every other unit test.
 - **Why:** real Postgres SQL and the real migrations, with no Docker for unit tests. Verified by removing `markRunning`'s guard: exactly its three no-op tests failed.

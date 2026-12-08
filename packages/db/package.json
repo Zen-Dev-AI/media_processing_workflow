@@ -11,6 +11,10 @@
     "./schema": {
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "scripts": {
@@ -29,9 +33,18 @@
     "postgres": "^3.4.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "drizzle-kit": "^0.31.0",
     "typescript": "^7.0.2"
+  },
+  "peerDependencies": {
+    "@electric-sql/pglite": "^0.6.2"
+  },
+  "peerDependenciesMeta": {
+    "@electric-sql/pglite": {
+      "optional": true
+    }
   }
 }

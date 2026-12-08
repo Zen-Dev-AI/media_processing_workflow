@@ -1,5 +1,5 @@
 import { JOB_ERROR_MESSAGE_MAX_LENGTH } from '@repo/contracts';
-import { createTestDb, type TestDb } from '../testing/pglite-db.js';
+import { createTestDb, type TestDb } from '@repo/db/testing';
 import { getJob, insertJob } from './job.factory.js';
 import { JobStatusActivities } from './job-status.activities.js';
 

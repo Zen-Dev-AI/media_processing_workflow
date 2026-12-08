@@ -27,10 +27,10 @@
 
 ## 5. API (`apps/api`)
 
-- [ ] 5.1 Add the Temporal env vars to the API env schema and a `TemporalModule` that provides a lazily connected Temporal client, and verify the API still starts and serves `/health` while the Temporal container is stopped
-- [ ] 5.2 Implement `JobWorkflowStarter` (starts `processJob` by name with workflow ID = job id and the fail-if-already-started policy), and verify a unit test asserts the start options with a mocked client
-- [ ] 5.3 Implement `JobsService` (insert `queued` -> start; on start failure mark `failed` with "Could not start processing" and throw a 503; list newest first with ISO timestamps) plus a `jobs.factory.ts`, and verify unit tests cover create, start-failure and list ordering with a fake starter
-- [ ] 5.4 Implement `JobsController` (`POST /jobs`, `GET /jobs` with `createZodDto` DTOs and `@ZodSerializerDto`) and register `JobsModule`, and verify with curl that `POST /jobs` returns 201 and the job reaches `succeeded` (and `failed` with `{"scenario":"fail"}`) in `GET /jobs` while `pnpm dev` runs
+- [x] 5.1 Add the Temporal env vars to the API env schema and a `TemporalModule` that provides a lazily connected Temporal client, and verify the API still starts and serves `/health` while the Temporal container is stopped
+- [x] 5.2 Implement `JobWorkflowStarter` (starts `processJob` by name with workflow ID = job id and the fail-if-already-started policy), and verify a unit test asserts the start options with a mocked client
+- [x] 5.3 Implement `JobsService` (insert `queued` -> start; on start failure mark `failed` with "Could not start processing" and throw a 503; list newest first with ISO timestamps) plus a `jobs.factory.ts`, and verify unit tests cover create, start-failure and list ordering with a fake starter
+- [x] 5.4 Implement `JobsController` (`POST /jobs`, `GET /jobs` with `createZodDto` DTOs and `@ZodSerializerDto`) and register `JobsModule`, and verify with curl that `POST /jobs` returns 201 and the job reaches `succeeded` (and `failed` with `{"scenario":"fail"}`) in `GET /jobs` while `pnpm dev` runs
 
 ## 6. Web (`apps/web`)
 

@@ -1,11 +1,15 @@
-// Test-only: an in-memory Postgres (PGlite, Postgres compiled to WebAssembly)
-// with the real Drizzle migrations applied, so tests exercise real SQL without
-// Docker. Excluded from the build (tsconfig.build.json).
+// Test-only (`@repo/db/testing`): an in-memory Postgres (PGlite, Postgres
+// compiled to WebAssembly) with the real Drizzle migrations applied, so unit
+// tests exercise real SQL without Docker. Never import this from app code.
+// `@electric-sql/pglite` is an optional peer: list it as a devDependency of the
+// app whose tests use this helper. See add-jobs-walking-skeleton design D13.
 import { PGlite } from '@electric-sql/pglite';
-import { type Database, migrationsFolder, sql } from '@repo/db';
-import * as schema from '@repo/db/schema';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import type { Database } from './client.js';
+import { migrationsFolder } from './migrate.js';
+import * as schema from './schema.js';
 
 export interface TestDb {
   /** Typed as the app's `Database`; the query builder API is identical. */

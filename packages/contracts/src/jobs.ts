@@ -31,9 +31,14 @@ export const JobSchema = z.object({
 });
 export type Job = z.infer<typeof JobSchema>;
 
-export const CreateJobRequestSchema = z.object({
-  scenario: JobScenarioSchema.default('succeed'),
-});
+// A request with no body at all is valid: `prefault` parses `{}` through the
+// schema, so `scenario` still gets its default. (`.default({})` would return
+// `{}` as-is, without the inner default.)
+export const CreateJobRequestSchema = z
+  .object({
+    scenario: JobScenarioSchema.default('succeed'),
+  })
+  .prefault({});
 export type CreateJobRequest = z.infer<typeof CreateJobRequestSchema>;
 
 export const JobResponseSchema = z.object({

@@ -44,6 +44,9 @@ importers:
       '@repo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@temporalio/client':
+        specifier: 1.27.0
+        version: 1.27.0(long@5.3.2)(protobufjs@8.8.1)
       helmet:
         specifier: ^8.1.0
         version: 8.3.0
@@ -69,6 +72,9 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.2
+        version: 0.6.2
       '@nestjs/testing':
         specifier: ^12.0.1
         version: 12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.6.3)(@nestjs/platform-express@12.6.3)
@@ -267,9 +273,6 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
-      drizzle-orm:
-        specifier: ^0.44.7
-        version: 0.44.7(@electric-sql/pglite@0.6.2)(postgres@3.4.10)
       pino-pretty:
         specifier: ^13.0.0
         version: 13.2.0
@@ -308,6 +311,9 @@ importers:
         specifier: ^3.4.5
         version: 3.4.10
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.2
+        version: 0.6.2
       '@repo/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config

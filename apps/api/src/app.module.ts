@@ -8,6 +8,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { type EnvConfig, validateEnv } from './config/env.schema.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
+import { JobsModule } from './jobs/jobs.module.js';
 import { TodosModule } from './todos/todos.module.js';
 
 @Module({
@@ -58,6 +59,7 @@ import { TodosModule } from './todos/todos.module.js';
     }),
     DatabaseModule,
     HealthModule,
+    JobsModule,
     TodosModule,
   ],
   providers: [
