@@ -11,6 +11,8 @@
     "**/.tanstack/**",
     "**/routeTree.gen.ts",
     "packages/db/drizzle/**",
+    "infra/cdk.out/**",
+    "infra/cdk-outputs.json",
     ".agents/skills/**",
     ".claude/skills/openspec*/**"
   ]

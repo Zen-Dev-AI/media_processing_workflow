@@ -296,7 +296,7 @@ Not part of this change. The user decided (2026-12-08) that a later deployed sta
 
 **Follow-up changes, in order:**
 
-1. **Authentication.** Today anyone who can reach the API can upload. A public stage needs sign-in (for example Cognito) first. This changes app behavior, so it gets its own spec changes.
+1. **Authentication.** Today anyone who can reach the API can upload. A public stage needs sign-in (for example Cognito) first. This changes app behavior, so it gets its own spec changes. Note for that change: explore NestJS auth together with `@nestjs/authorization` for permissions (user note, 2026-12-08; not yet evaluated).
 2. **Containerize the apps.** Dockerfiles for the API and worker (the worker image includes FFmpeg). Testable locally with Docker.
 3. **Deployed stage.** VPC without NAT gateways, Aurora Serverless v2, ECS Fargate services, ALB, CloudFront for the web build, and Temporal Cloud wiring. ECS task definitions get their env directly from CDK; `pnpm infra:env` stays local-only. The ingest bucket's CORS origin becomes the CloudFront domain. Migrations run as a one-off task at deploy time or on API start.
 4. **CI/CD.** GitHub Actions deploys through OIDC, and e2e runs against `staging`.

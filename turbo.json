@@ -43,7 +43,9 @@
         "!**/.output/**",
         "!**/.tanstack/**",
         "!**/routeTree.gen.ts",
-        "!packages/db/drizzle/**"
+        "!packages/db/drizzle/**",
+        "!infra/cdk.out/**",
+        "!infra/cdk-outputs.json"
       ]
     },
     "test": {

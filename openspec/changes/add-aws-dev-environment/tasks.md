@@ -4,8 +4,8 @@ This change has no contract or database work. It starts with the infrastructure 
 
 ## 1. Prerequisites and the infra workspace
 
-- [ ] 1.1 (Developer step) Run `aws sso login`, check whether the account and region are CDK-bootstrapped (`aws cloudformation describe-stacks --stack-name CDKToolkit`), and run `cdk bootstrap` if not; verify `aws sts get-caller-identity` succeeds and the `CDKToolkit` stack exists
-- [ ] 1.2 Create the `infra/` workspace (`@repo/infra`): `package.json` with build, typecheck, lint and test scripts, `tsconfig.json`, `vitest.config.ts`, `cdk.json` running `node dist/bin/app.js`, and a `.gitignore` for `cdk.out/` and `cdk-outputs.json`. Add `aws-cdk-lib`, `constructs` and the `aws-cdk` CLI, and register it in `pnpm-workspace.yaml` and Turborepo; verify `pnpm --filter @repo/infra build` and `cdk synth` on an empty app run with the TypeScript 7 output
+- [x] 1.1 (Developer step) Run `aws sso login`, check whether the account and region are CDK-bootstrapped (`aws cloudformation describe-stacks --stack-name CDKToolkit`), and run `cdk bootstrap` if not; verify `aws sts get-caller-identity` succeeds and the `CDKToolkit` stack exists
+- [x] 1.2 Create the `infra/` workspace (`@repo/infra`): `package.json` with build, typecheck, lint and test scripts, `tsconfig.json`, `vitest.config.ts`, `cdk.json` running `node dist/bin/app.js`, and a `.gitignore` for `cdk.out/` and `cdk-outputs.json`. Add `aws-cdk-lib`, `constructs` and the `aws-cdk` CLI, and register it in `pnpm-workspace.yaml` and Turborepo; verify `pnpm --filter @repo/infra build` and `cdk synth` on an empty app run with the TypeScript 7 output
 
 ## 2. Stack, roles and the spike
 
