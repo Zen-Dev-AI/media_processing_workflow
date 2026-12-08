@@ -1,4 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "dist", "cdk.out", "**/*.spec.ts"]
+  "include": ["bin", "lib", "scripts"],
+  "exclude": ["node_modules", "dist", "cdk.out"]
 }

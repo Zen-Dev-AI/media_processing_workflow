@@ -12,7 +12,17 @@
   "rules": {
     "typescript/no-explicit-any": "off",
     "typescript/no-floating-promises": "error",
-    "vitest/require-mock-type-parameters": "off"
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/expect-expect": [
+      "warn",
+      {
+        "assertFunctionNames": [
+          "expect",
+          "template.has*",
+          "template.resourceCountIs"
+        ]
+      }
+    ]
   },
   "env": {
     "node": true

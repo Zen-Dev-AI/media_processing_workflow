@@ -67,15 +67,23 @@ A new top-level workspace `infra/` (`@repo/infra`, added to `pnpm-workspace.yaml
 
 ```
 infra/
-├── bin/app.ts                    # instantiates MediaIngestion-dev and MediaIngestion-e2e
-├── src/stages.ts                 # stage config: name, web origin
-├── src/media-ingestion-stack.ts  # buckets, queues, notification, roles, outputs
-├── src/media-ingestion-stack.spec.ts   # assertion tests (Vitest)
-├── scripts/sync-env.ts           # pnpm infra:env <stage>
-├── scripts/check-access.ts       # pnpm infra:check-access <stage> (D9)
-└── cdk.json                      # "app": "node dist/bin/app.js"
+├── bin/app.ts                          # entry: one MediaIngestionStack per stage
+├── lib/
+│   ├── config/stages.ts                # stage names and web origins
+│   ├── constructs/private-bucket.ts    # PrivateBucket: private, TLS-only, encrypted, disposable
+│   ├── constructs/upload-ingestion.ts  # landing bucket, event queue, DLQ, notification
+│   ├── constructs/app-roles.ts         # ApiRole, WorkerRole (D4)
+│   ├── constructs/prefixes.ts          # uploads/ and jobs/ key prefixes
+│   └── stacks/media-ingestion-stack.ts # composes the constructs, emits outputs
+├── scripts/sync-env.ts                 # pnpm infra:env <stage>
+├── scripts/check-access.ts             # pnpm infra:check-access <stage> (D9)
+├── test/                               # assertion tests (Vitest), one file per construct + the stack
+│   └── support/cdk.ts                  # test stack and template lookup helpers
+└── cdk.json                            # "app": "node dist/bin/app.js"
 ```
 
+- **One construct per concern, the stack only composes them** (user request during apply). Each construct is tested on its own in a bare test stack; the stack test checks only the per-stage wiring (CORS origin, which resources each role points at, outputs). A later deployed stage can reuse `PrivateBucket`, `UploadIngestion` and the roles without the dev-only pieces.
+- **Tests live in `infra/test/`, not next to the source** (user request), following the CDK project convention (`bin/`, `lib/`, `test/`). This is an exception to the repo's co-located `*.spec.ts` rule for this workspace only; the build compiles `bin/` and `lib/` only. Files keep the `.spec.ts` suffix used across the repo.
 - `MediaIngestionStack` takes `{ stage: 'dev' | 'e2e', webOrigin }`. Both stages deploy to the account and region of the developer's SSO profile (`CDK_DEFAULT_ACCOUNT`/`CDK_DEFAULT_REGION`).
 - The app compiles with the repo's TypeScript 7 `tsc` to `dist/`, and `cdk.json` runs the compiled JavaScript. This matches how the API and worker build without a TypeScript JS API. The spike (D12) confirms the CDK CLI is happy with this.
 - Root scripts:
@@ -111,14 +119,14 @@ The same settings as the LocalStack init script, now in CDK L2 constructs:
 
 Each stage has `ApiRole` and `WorkerRole`. Their policies are written as explicit `PolicyStatement`s, matching the spec's access requirements:
 
-| Role         | Actions                                                              | Resource                                      |
-| ------------ | -------------------------------------------------------------------- | --------------------------------------------- |
-| `ApiRole`    | `s3:PutObject` (sign uploads), `s3:GetObject` (HEAD)                 | `IngestBucket/uploads/*`                      |
-|              | `s3:ListBucket` (404 instead of 403 for missing keys)                | `IngestBucket` (see D12 on prefix conditions) |
-|              | `sqs:ReceiveMessage`, `sqs:DeleteMessage`                            | `IngestQueue`                                 |
-| `WorkerRole` | `s3:GetObject` (copy source), `s3:DeleteObject`                      | `IngestBucket/uploads/*`                      |
-|              | `s3:PutObject` (copy target), `s3:GetObject` (HEAD, signed read URL) | `MediaBucket/jobs/*`                          |
-|              | `s3:ListBucket`                                                      | `IngestBucket`, `MediaBucket` (see D12)       |
+| Role         | Actions                                                              | Resource                                    |
+| ------------ | -------------------------------------------------------------------- | ------------------------------------------- |
+| `ApiRole`    | `s3:PutObject` (sign uploads), `s3:GetObject` (HEAD)                 | `IngestBucket/uploads/*`                    |
+|              | `s3:ListBucket` (404 instead of 403 for missing keys)                | `IngestBucket`, keys under `uploads/` (D12) |
+|              | `sqs:ReceiveMessage`, `sqs:DeleteMessage`                            | `IngestQueue`                               |
+| `WorkerRole` | `s3:GetObject` (copy source), `s3:DeleteObject`                      | `IngestBucket/uploads/*`                    |
+|              | `s3:PutObject` (copy target), `s3:GetObject` (HEAD, signed read URL) | `MediaBucket/jobs/*`                        |
+|              | `s3:ListBucket`                                                      | each bucket, keys under its prefix (D12)    |
 
 - **Signing counts as acting.** A signed upload form or read URL only works if the signer's role allows the action. That is why the API needs `s3:PutObject` even though the browser uploads, and why the worker needs `s3:GetObject` for the URL ffprobe reads.
 - **`s3:ListBucket` decides 403 versus 404.** Without it, S3 answers a HEAD on a missing key with 403, which the storage code would treat as a retryable error. The spec's "Missing files are reported as missing" requirement depends on this.
@@ -135,6 +143,14 @@ Each stage has `ApiRole` and `WorkerRole`. Their policies are written as explici
   - the CloudWatch log groups the two helper Lambdas create when they first run (CloudFormation did not create them, so it does not delete them);
   - the shared `CDKToolkit` bootstrap stack, which other CDK apps in the account (such as `BasicApp`) also use.
   - `docs/running-locally.md` lists the command that deletes the log groups.
+- **Verified (task 2.5):** `pnpm infra:destroy dev` on a stack whose buckets held 21 files removed the stack and every bucket, queue, role and helper Lambda. The only leftovers were the two empty helper log groups (`/aws/lambda/MediaIngestion-<stage>-BucketNotificationsHandler…` and `…-CustomS3AutoDeleteObjectsCustom…`). They are removed with (PowerShell, documented in `docs/running-locally.md`):
+
+  ```
+  aws logs describe-log-groups --log-group-name-prefix /aws/lambda/MediaIngestion-<stage> --query "logGroups[].logGroupName" --output text |
+    ForEach-Object { $_ -split '\s+' } | Where-Object { $_ } |
+    ForEach-Object { aws logs delete-log-group --log-group-name $_ }
+  ```
+
 - **Alternative:** `RemovalPolicy.RETAIN`, the safe default for production data. Wrong for a disposable dev stage, and the user asked for single-command teardown.
 
 ### D6. Apps assume their role in code from a role ARN in env
@@ -182,7 +198,7 @@ There is no longer a local stand-in for S3 and SQS at runtime. This deliberately
 
 ### D9. Verifying the roles
 
-- **Assertion tests** (`infra/src/media-ingestion-stack.spec.ts`, Vitest, offline): `Template.fromStack` checks every D3 setting and the exact policy documents in D4, for both stages. A policy change then shows up as a test diff.
+- **Assertion tests** (`infra/test/`, Vitest, offline): `Template.fromStack` checks every D3 setting per construct, the exact policy documents in D4, and each stage's wiring. A policy change then shows up as a test diff.
 - **Live access check** (`pnpm infra:check-access <stage>`, needs sign-in and a deployed stage): assumes each role and attempts each spec scenario. It covers the allowed actions, and the denials: API reads `MediaBucket`, API writes outside `uploads/`, worker reads the queue, worker deletes under `jobs/`. It also checks that a HEAD on a missing key returns 404. It prints a pass/fail table, and is run after each deploy and in the final verification.
 - **E2E** exercises the allowed paths under real roles on every run.
 
@@ -224,7 +240,15 @@ A throwaway script against a deployed `dev` stage, not committed. If any check f
 4. S3-to-SQS delivery time for 20 uploads (median and maximum), which sets the e2e timeouts.
 5. ffprobe reads the HTTPS signed URL that `WorkerRole` creates.
 
-Record the results here, as the ingestion change did.
+**Results (2026-12-08, `MediaIngestion-dev` in us-east-1):** every check passed on the first run.
+
+1. TypeScript 7 output works: `cdk.json` runs `node dist/bin/app.js` (ESM importing CommonJS `aws-cdk-lib`), `cdk synth` and `cdk deploy` succeed. No TypeScript 6 fallback is needed. Destroy is task 2.5.
+2. The `ApiRole`-signed POST carries `X-Amz-Security-Token` and uploads `clip.mp4` (204). A mismatched `Content-Type` gets 403 `AccessDenied`, a file over the declared size 400 `EntityTooLarge`.
+3. **The prefix-conditioned `s3:ListBucket` is enough:** a HEAD on a missing key returns 404 for `ApiRole` (ingest `uploads/`) and `WorkerRole` (ingest `uploads/`, media `jobs/`). D4 keeps the `s3:prefix` condition; the unconditioned fallback is not needed. `infra:check-access` re-checks the 404 on every run, so a change in S3's behavior would show up there.
+4. Delivery for 20 uploads: all 20 received, min 271 ms, median 837 ms, max 1286 ms (measured from the POST's response to `ReceiveMessage` with 20 s long polling).
+5. `WorkerRole` copies the upload to `jobs/<id>/source` and deletes it; a repeated promote then sees the upload missing (404). ffprobe reads the `WorkerRole`-signed HTTPS read URL (`clip.mp4`: 1.0 s, 2 streams) with the apps' `-protocol_whitelist`.
+
+Also observed: S3 sends one `s3:TestEvent` message when the notification is created. The API already recognizes and skips it (`parseS3Message`), so it does not go to the dead-letter queue.
 
 ## Failure modes
 

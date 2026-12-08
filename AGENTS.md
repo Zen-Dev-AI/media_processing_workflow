@@ -10,6 +10,7 @@ Guidelines for coding agents and contributors working in this monorepo.
 - `apps/api` (`@repo/api`): NestJS 12 REST API (`nestjs-zod`, `nestjs-pino`, `helmet`, Vitest 4).
 - `apps/web` (`@repo/web`): TanStack Start (Vite 8, React 19, TanStack Router, TanStack Query, TanStack Form, Tailwind CSS v4, `ky`).
 - `apps/e2e` (`@repo/e2e`): Playwright E2E and API contract test suite.
+- `infra` (`@repo/infra`): AWS CDK app. `bin/` entry, `lib/` constructs and stacks, `test/` assertion tests (the one workspace whose tests are not co-located).
 
 ## Strict Architectural Rules
 
