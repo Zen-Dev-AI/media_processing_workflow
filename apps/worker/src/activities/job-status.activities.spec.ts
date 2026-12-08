@@ -1,18 +1,13 @@
-import { JOB_ERROR_MESSAGE_MAX_LENGTH } from '@repo/contracts';
-import type { MediaMetadata } from '@repo/contracts/uploads';
+import { JOB_ERROR_MESSAGE_MAX_LENGTH, STEP_NAMES } from '@repo/contracts';
 import { createTestDb, type TestDb } from '@repo/db/testing';
-import { getJob, insertJob } from './job.factory.js';
+import {
+  getJob,
+  getSteps,
+  insertJob,
+  insertSteps,
+  insertUser,
+} from './job.factory.js';
 import { JobStatusActivities } from './job-status.activities.js';
-
-const METADATA: MediaMetadata = {
-  container: {
-    formatName: 'mov,mp4,m4a,3gp,3g2,mj2',
-    durationSeconds: 1,
-    bitRate: 84832,
-  },
-  video: { codec: 'h264', width: 320, height: 240, frameRate: 25 },
-  audio: { codec: 'aac', channels: 1, sampleRate: 44100 },
-};
 
 describe('JobStatusActivities (real SQL on PGlite)', () => {
   let testDb: TestDb;
@@ -67,6 +62,45 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
       expect(await getJob(testDb.db, job.id)).toEqual(job);
     });
 
+    it('creates every step record as pending', async () => {
+      const job = await insertJob(testDb.db, 'queued');
+
+      await activities.markRunning(job.id);
+
+      const steps = await getSteps(testDb.db, job.id);
+      expect(steps.map((s) => s.name).sort()).toEqual([...STEP_NAMES].sort());
+      for (const step of steps) {
+        expect(step).toMatchObject({
+          status: 'pending',
+          attempt: 0,
+          progress: null,
+          startedAt: null,
+          completedAt: null,
+          errorMessage: null,
+        });
+      }
+    });
+
+    it('creates the step records once and keeps them on a repeat', async () => {
+      const job = await insertJob(testDb.db, 'queued');
+      await activities.markRunning(job.id);
+      await activities.markStepsSkipped(job.id, ['thumbnail']);
+
+      await activities.markRunning(job.id);
+
+      const steps = await getSteps(testDb.db, job.id);
+      expect(steps).toHaveLength(STEP_NAMES.length);
+      expect(steps.find((s) => s.name === 'thumbnail')?.status).toBe('skipped');
+    });
+
+    it('creates no step records for a final job', async () => {
+      const job = await insertJob(testDb.db, 'failed');
+
+      await activities.markRunning(job.id);
+
+      expect(await getSteps(testDb.db, job.id)).toEqual([]);
+    });
+
     it('does not reopen a succeeded job', async () => {
       const job = await insertJob(testDb.db, 'succeeded', {
         completedAt: new Date(),
@@ -84,7 +118,7 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
         startedAt: new Date(),
       });
 
-      await activities.markSucceeded(job.id, METADATA);
+      await activities.markSucceeded(job.id);
 
       const after = await getJob(testDb.db, job.id);
       expect(after.status).toBe('succeeded');
@@ -92,59 +126,30 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
       expect(after.errorMessage).toBeNull();
     });
 
-    it('stores the media metadata in the same update', async () => {
-      const job = await insertJob(testDb.db, 'running');
-
-      await activities.markSucceeded(job.id, METADATA);
-
-      expect((await getJob(testDb.db, job.id)).mediaMetadata).toEqual(METADATA);
-    });
-
-    it.each(['queued', 'failed'] as const)(
-      'does not write metadata to a %s job',
-      async (status) => {
-        const job = await insertJob(testDb.db, status);
-
-        await activities.markSucceeded(job.id, METADATA);
-
-        const after = await getJob(testDb.db, job.id);
-        expect(after.mediaMetadata).toBeNull();
-        expect(after).toEqual(job);
-      },
-    );
-
     it('is a no-op when repeated after success', async () => {
       const job = await insertJob(testDb.db, 'running');
-      await activities.markSucceeded(job.id, METADATA);
+      await activities.markSucceeded(job.id);
       const first = await getJob(testDb.db, job.id);
 
-      await activities.markSucceeded(job.id, METADATA);
+      await activities.markSucceeded(job.id);
 
       expect(await getJob(testDb.db, job.id)).toEqual(first);
     });
 
-    it('does not complete a job that never started running', async () => {
-      const job = await insertJob(testDb.db, 'queued');
+    it.each(['queued', 'awaiting_review', 'failed', 'rejected'] as const)(
+      'does not complete a %s job',
+      async (status) => {
+        const job = await insertJob(testDb.db, status);
 
-      await activities.markSucceeded(job.id, METADATA);
+        await activities.markSucceeded(job.id);
 
-      expect(await getJob(testDb.db, job.id)).toEqual(job);
-    });
-
-    it('does not overwrite a failed job', async () => {
-      const job = await insertJob(testDb.db, 'failed', {
-        errorMessage: 'Could not start processing',
-        completedAt: new Date(),
-      });
-
-      await activities.markSucceeded(job.id, METADATA);
-
-      expect(await getJob(testDb.db, job.id)).toEqual(job);
-    });
+        expect(await getJob(testDb.db, job.id)).toEqual(job);
+      },
+    );
   });
 
   describe('markFailed', () => {
-    it.each(['queued', 'running'] as const)(
+    it.each(['queued', 'running', 'awaiting_review'] as const)(
       'moves a %s job to failed with its error message',
       async (status) => {
         const job = await insertJob(testDb.db, status);
@@ -158,15 +163,18 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
       },
     );
 
-    it('does not overwrite a succeeded job', async () => {
-      const job = await insertJob(testDb.db, 'succeeded', {
-        completedAt: new Date(),
-      });
+    it.each(['succeeded', 'rejected'] as const)(
+      'does not overwrite a %s job',
+      async (status) => {
+        const job = await insertJob(testDb.db, status, {
+          completedAt: new Date(),
+        });
 
-      await activities.markFailed(job.id, 'late failure');
+        await activities.markFailed(job.id, 'late failure');
 
-      expect(await getJob(testDb.db, job.id)).toEqual(job);
-    });
+        expect(await getJob(testDb.db, job.id)).toEqual(job);
+      },
+    );
 
     it('keeps the first error when repeated', async () => {
       const job = await insertJob(testDb.db, 'running');
@@ -196,6 +204,195 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
       const after = await getJob(testDb.db, job.id);
       expect(after.errorMessage).toHaveLength(JOB_ERROR_MESSAGE_MAX_LENGTH);
     });
+  });
+
+  describe('the review gate', () => {
+    async function runningJobWithSteps() {
+      const job = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, job.id);
+      return job;
+    }
+
+    it('markAwaitingReview waits for review with qc_review running', async () => {
+      const job = await runningJobWithSteps();
+
+      await activities.markAwaitingReview(job.id);
+
+      const after = await getJob(testDb.db, job.id);
+      expect(after.status).toBe('awaiting_review');
+      expect(after.completedAt).toBeNull();
+      const qc = (await getSteps(testDb.db, job.id)).find(
+        (s) => s.name === 'qc_review',
+      );
+      expect(qc).toMatchObject({ status: 'running', attempt: 1 });
+      expect(qc?.startedAt).toBeInstanceOf(Date);
+    });
+
+    it('markReviewed approves: job succeeded, qc_review succeeded', async () => {
+      const job = await runningJobWithSteps();
+      await activities.markAwaitingReview(job.id);
+      const reviewer = await insertUser(testDb.db);
+
+      await activities.markReviewed(job.id, {
+        decision: 'approve',
+        note: null,
+        reviewerId: reviewer,
+      });
+
+      const after = await getJob(testDb.db, job.id);
+      expect(after).toMatchObject({
+        status: 'succeeded',
+        reviewDecision: 'approve',
+        reviewNote: null,
+        reviewedBy: reviewer,
+        errorMessage: null,
+      });
+      expect(after.reviewedAt).toBeInstanceOf(Date);
+      expect(after.completedAt).toBeInstanceOf(Date);
+      const qc = (await getSteps(testDb.db, job.id)).find(
+        (s) => s.name === 'qc_review',
+      );
+      expect(qc).toMatchObject({ status: 'succeeded', errorMessage: null });
+      expect(qc?.completedAt).toBeInstanceOf(Date);
+    });
+
+    it('markReviewed rejects: job rejected with the note, qc_review failed', async () => {
+      const job = await runningJobWithSteps();
+      await activities.markAwaitingReview(job.id);
+      const reviewer = await insertUser(testDb.db);
+
+      await activities.markReviewed(job.id, {
+        decision: 'reject',
+        note: 'Audio out of sync',
+        reviewerId: reviewer,
+      });
+
+      const after = await getJob(testDb.db, job.id);
+      expect(after).toMatchObject({
+        status: 'rejected',
+        reviewDecision: 'reject',
+        reviewNote: 'Audio out of sync',
+        errorMessage: null,
+      });
+      const qc = (await getSteps(testDb.db, job.id)).find(
+        (s) => s.name === 'qc_review',
+      );
+      expect(qc).toMatchObject({
+        status: 'failed',
+        errorMessage: 'Rejected: Audio out of sync',
+      });
+    });
+
+    it('markReviewed keeps the first decision', async () => {
+      const job = await runningJobWithSteps();
+      await activities.markAwaitingReview(job.id);
+      const reviewer = await insertUser(testDb.db);
+      await activities.markReviewed(job.id, {
+        decision: 'approve',
+        note: null,
+        reviewerId: reviewer,
+      });
+      const first = await getJob(testDb.db, job.id);
+      const firstSteps = await getSteps(testDb.db, job.id);
+
+      await activities.markReviewed(job.id, {
+        decision: 'reject',
+        note: 'Too late',
+        reviewerId: reviewer,
+      });
+
+      expect(await getJob(testDb.db, job.id)).toEqual(first);
+      expect(await getSteps(testDb.db, job.id)).toEqual(firstSteps);
+    });
+
+    it('markReviewed does nothing to a job that is still running', async () => {
+      const job = await runningJobWithSteps();
+      const reviewer = await insertUser(testDb.db);
+
+      await activities.markReviewed(job.id, {
+        decision: 'approve',
+        note: null,
+        reviewerId: reviewer,
+      });
+
+      expect((await getJob(testDb.db, job.id)).status).toBe('running');
+    });
+
+    it('markAwaitingReview does not reopen a failed job', async () => {
+      const job = await runningJobWithSteps();
+      await activities.markFailed(job.id, 'thumbnail: failed');
+
+      await activities.markAwaitingReview(job.id);
+
+      expect((await getJob(testDb.db, job.id)).status).toBe('failed');
+      expect(
+        (await getSteps(testDb.db, job.id)).find((s) => s.name === 'qc_review')
+          ?.status,
+      ).toBe('pending');
+    });
+  });
+
+  describe('step writes from the workflow', () => {
+    it('markStepFailed fails a running step with a safe message', async () => {
+      const job = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, job.id, { preview: 'running' });
+
+      await activities.markStepFailed(
+        job.id,
+        'preview',
+        'Transcoding failed\n  at x',
+      );
+
+      const preview = (await getSteps(testDb.db, job.id)).find(
+        (s) => s.name === 'preview',
+      );
+      expect(preview).toMatchObject({
+        status: 'failed',
+        errorMessage: 'Transcoding failed',
+      });
+      expect(preview?.completedAt).toBeInstanceOf(Date);
+    });
+
+    it('markStepsSkipped skips only pending steps', async () => {
+      const job = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, job.id, { thumbnail: 'succeeded' });
+
+      await activities.markStepsSkipped(job.id, ['thumbnail', 'hls_1080p']);
+
+      const steps = await getSteps(testDb.db, job.id);
+      expect(steps.find((s) => s.name === 'thumbnail')?.status).toBe(
+        'succeeded',
+      );
+      expect(steps.find((s) => s.name === 'hls_1080p')?.status).toBe('skipped');
+    });
+
+    it.each(['succeeded', 'failed', 'skipped'] as const)(
+      'never changes a %s step',
+      async (status) => {
+        const job = await insertJob(testDb.db, 'running');
+        await insertSteps(testDb.db, job.id, { preview: status });
+        const before = await getSteps(testDb.db, job.id);
+
+        await activities.markStepFailed(job.id, 'preview', 'late failure');
+        await activities.markStepsSkipped(job.id, ['preview']);
+
+        expect(await getSteps(testDb.db, job.id)).toEqual(before);
+      },
+    );
+
+    it.each(['succeeded', 'rejected', 'failed'] as const)(
+      'never changes a step of a %s job',
+      async (status) => {
+        const job = await insertJob(testDb.db, status);
+        await insertSteps(testDb.db, job.id, { preview: 'running' });
+        const before = await getSteps(testDb.db, job.id);
+
+        await activities.markStepFailed(job.id, 'preview', 'late failure');
+        await activities.markStepsSkipped(job.id, ['hls_720p']);
+
+        expect(await getSteps(testDb.db, job.id)).toEqual(before);
+      },
+    );
   });
 
   it('ignores unknown job ids', async () => {

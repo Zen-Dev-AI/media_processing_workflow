@@ -59,6 +59,10 @@ describe('processJob workflow', () => {
       markRunning: vi.fn(async () => {}),
       markSucceeded: vi.fn(async () => {}),
       markFailed: vi.fn(async () => {}),
+      markAwaitingReview: vi.fn(async () => {}),
+      markReviewed: vi.fn(async () => {}),
+      markStepFailed: vi.fn(async () => {}),
+      markStepsSkipped: vi.fn(async () => {}),
       promoteSource: vi.fn(async () => {}),
       probeMedia: vi.fn(async () => METADATA),
       ...overrides,
@@ -110,7 +114,7 @@ describe('processJob workflow', () => {
     expect(activities.markRunning).toHaveBeenCalledWith(jobId);
     expect(activities.promoteSource).toHaveBeenCalledWith(jobId);
     expect(activities.probeMedia).toHaveBeenCalledWith(jobId);
-    expect(activities.markSucceeded).toHaveBeenCalledWith(jobId, METADATA);
+    expect(activities.markSucceeded).toHaveBeenCalledWith(jobId);
     expect(activities.markFailed).not.toHaveBeenCalled();
 
     const order = [

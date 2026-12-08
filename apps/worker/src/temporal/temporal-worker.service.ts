@@ -91,6 +91,12 @@ export class TemporalWorkerService
       markRunning: this.jobStatus.markRunning.bind(this.jobStatus),
       markSucceeded: this.jobStatus.markSucceeded.bind(this.jobStatus),
       markFailed: this.jobStatus.markFailed.bind(this.jobStatus),
+      markAwaitingReview: this.jobStatus.markAwaitingReview.bind(
+        this.jobStatus,
+      ),
+      markReviewed: this.jobStatus.markReviewed.bind(this.jobStatus),
+      markStepFailed: this.jobStatus.markStepFailed.bind(this.jobStatus),
+      markStepsSkipped: this.jobStatus.markStepsSkipped.bind(this.jobStatus),
       promoteSource: this.media.promoteSource.bind(this.media),
       probeMedia: this.media.probeMedia.bind(this.media),
     };

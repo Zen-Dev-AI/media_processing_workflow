@@ -1,4 +1,17 @@
 export * from './client.js';
 export * from './migrate.js';
 export * from './schema.js';
-export { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+export {
+  and,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
+export type { SQL } from 'drizzle-orm';
+export type { PgUpdateSetSource } from 'drizzle-orm/pg-core';

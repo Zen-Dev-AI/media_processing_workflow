@@ -24,12 +24,12 @@ const { promoteSource, probeMedia } = proxyActivities<MediaActivitiesApi>({
   },
 });
 
-// Status writes: cheap and safe to repeat (D4), so keep retrying for up to
-// 5 minutes; a short database outage then only delays the status (D8).
+// Status writes: cheap and safe to repeat (D4), so they retry until they
+// succeed; a database outage only delays the status instead of leaving the
+// job unfinished (add-processing-pipeline design D10).
 const { markRunning, markSucceeded, markFailed } =
   proxyActivities<JobStatusActivitiesApi>({
     startToCloseTimeout: '10 seconds',
-    scheduleToCloseTimeout: '5 minutes',
     retry: {
       initialInterval: '1 second',
       backoffCoefficient: 2,
@@ -47,8 +47,8 @@ export async function processJob(input: ProcessJobInput): Promise<void> {
   try {
     await markRunning(input.jobId);
     await promoteSource(input.jobId);
-    const metadata = await probeMedia(input.jobId);
-    await markSucceeded(input.jobId, metadata);
+    await probeMedia(input.jobId);
+    await markSucceeded(input.jobId);
   } catch (err) {
     await markFailed(input.jobId, failureMessage(err));
     throw err;

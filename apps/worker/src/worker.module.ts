@@ -6,6 +6,7 @@ import { JobStatusActivities } from './activities/job-status.activities.js';
 import { MediaActivities } from './activities/media.activities.js';
 import { DatabaseModule } from './db/database.module.js';
 import { ProbeModule } from './probe/probe.module.js';
+import { StepRecorder } from './steps/step-recorder.js';
 import { StorageModule } from './storage/storage.module.js';
 import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
 
@@ -39,6 +40,11 @@ import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
     StorageModule,
     ProbeModule,
   ],
-  providers: [JobStatusActivities, MediaActivities, TemporalWorkerService],
+  providers: [
+    JobStatusActivities,
+    MediaActivities,
+    StepRecorder,
+    TemporalWorkerService,
+  ],
 })
 export class WorkerModule {}

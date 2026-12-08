@@ -61,7 +61,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 5. Worker
 
-- [ ] 5.1 Update the status activities and add `StepRecorder` (D3):
+- [x] 5.1 Update the status activities and add `StepRecorder` (D3):
   - `markRunning` inserts the 9 pending steps in the same transaction;
   - add `markAwaitingReview` (job `running → awaiting_review`, `qc_review` running) and `markReviewed` (job `awaiting_review → succeeded | rejected` with the review columns; `qc_review` succeeded, or failed with `Rejected: <note>`) (D13);
   - `markSucceeded(jobId)` takes no metadata;
