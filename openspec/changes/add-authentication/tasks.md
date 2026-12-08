@@ -43,7 +43,7 @@ The order follows the vertical slice (contracts, db, api, web, e2e), after a spi
 ## 8. Verification
 
 - [x] 8.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`; verify all pass
-- [ ] 8.2 With `docker compose up -d --wait` and the `e2e` stage deployed, run `pnpm test:e2e`; verify it passes, then decide with the user whether to destroy the `dev` and `e2e` stages again
+- [x] 8.2 With `docker compose up -d --wait` and the `e2e` stage deployed, run `pnpm test:e2e`; verify it passes, then decide with the user whether to destroy the `dev` and `e2e` stages again
 
 ## Workflow follow-up
 
