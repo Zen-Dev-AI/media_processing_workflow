@@ -11,8 +11,8 @@
 
 ## 2. Contracts (`@repo/contracts`)
 
-- [ ] 2.1 Add `packages/contracts/src/uploads.ts` (D12): `MAX_UPLOAD_BYTES`, `CreateUploadRequestSchema`, `CreateUploadResponseSchema`, `MediaMetadataSchema` and the key helpers `uploadKey`, `sourceKey`, `parseUploadKey`; export it from `index.ts` and a `./uploads` subpath; add unit tests for the request schema (accepted and rejected types, size bounds, filename length) and the key helpers (round trip, rejects non-UUID keys); verify `pnpm --filter @repo/contracts build`, typecheck and its tests pass
-- [ ] 2.2 Update `packages/contracts/src/jobs.ts`: remove `JobScenarioSchema` and `CreateJobRequestSchema`, change `ProcessJobInputSchema` to `{ jobId }`, and add `source` and `metadata` to `JobSchema`; verify the contracts build passes and the resulting type errors in api, worker and web are the expected ones (fixed in later groups)
+- [x] 2.1 Add `packages/contracts/src/uploads.ts` (D12): `MAX_UPLOAD_BYTES`, `CreateUploadRequestSchema`, `CreateUploadResponseSchema`, `MediaMetadataSchema` and the key helpers `uploadKey`, `sourceKey`, `parseUploadKey`; export it from `index.ts` and a `./uploads` subpath; add unit tests for the request schema (accepted and rejected types, size bounds, filename length) and the key helpers (round trip, rejects non-UUID keys); verify `pnpm --filter @repo/contracts build`, typecheck and its tests pass
+- [x] 2.2 Update `packages/contracts/src/jobs.ts`: remove `JobScenarioSchema` and `CreateJobRequestSchema`, change `ProcessJobInputSchema` to `{ jobId }`, and add `source` and `metadata` to `JobSchema`; verify the contracts build passes and the resulting type errors in api, worker and web are the expected ones (fixed in later groups)
 
 ## 3. Database (`@repo/db`)
 
