@@ -1,10 +1,19 @@
-import type { JobStatus, MediaMetadata } from '@repo/contracts';
+import type {
+  JobStatus,
+  MediaMetadata,
+  ReviewDecision,
+  StepName,
+  StepStatus,
+} from '@repo/contracts';
 import {
   bigint,
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
+  primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -66,8 +75,9 @@ export type NewRefreshTokenRow = typeof refreshTokens.$inferInsert;
 // source of truth for status; the worker's activities update it with guarded
 // writes (see openspec/changes/add-jobs-walking-skeleton/design.md, D3/D4/D10).
 // Every job is created from a finished upload and records its source file;
-// `media_metadata` is set when processing succeeds
-// (see openspec/changes/add-media-upload-ingestion/design.md, D11).
+// `media_metadata` is set when `probe` finishes
+// (see openspec/changes/add-processing-pipeline/design.md, D4). The review
+// columns hold the QC decision (same design, D2 and D13).
 export const jobs = pgTable(
   'jobs',
   {
@@ -92,9 +102,49 @@ export const jobs = pgTable(
     sourceSizeBytes: bigint('source_size_bytes', { mode: 'number' }).notNull(),
     sourceContentType: text('source_content_type').notNull(),
     mediaMetadata: jsonb('media_metadata').$type<MediaMetadata>(),
+    reviewDecision: varchar('review_decision', {
+      length: 10,
+    }).$type<ReviewDecision>(),
+    reviewNote: text('review_note'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
   },
   (table) => [index('jobs_created_at_idx').on(table.createdAt.desc())],
 );
 
 export type JobRecord = typeof jobs.$inferSelect;
 export type NewJobRecord = typeof jobs.$inferInsert;
+
+// One processing step of a job, one row per step name
+// (openspec/changes/add-processing-pipeline/design.md, D2 and D3). Rows are
+// created `pending` when the job starts running; step activities and the
+// workflow update them with guarded writes.
+export const jobSteps = pgTable(
+  'job_steps',
+  {
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobs.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 20 }).$type<StepName>().notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<StepStatus>()
+      .notNull()
+      .default('pending'),
+    /** Temporal's attempt number; 0 until the step first runs. */
+    attempt: integer('attempt').notNull().default(0),
+    /** 0-100 while a transcode step runs; null for other steps. */
+    progress: smallint('progress'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    errorMessage: text('error_message'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.jobId, table.name] })],
+);
+
+export type JobStepRecord = typeof jobSteps.$inferSelect;
+export type NewJobStepRecord = typeof jobSteps.$inferInsert;

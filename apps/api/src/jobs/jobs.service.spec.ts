@@ -99,5 +99,30 @@ describe('JobsService', () => {
       expect(jobs.find((j) => j.id === done.id)?.metadata).toEqual(metadata);
       expect(jobs.find((j) => j.id === pending.id)?.metadata).toBeNull();
     });
+
+    it('returns the review once made, null before', async () => {
+      const waiting = await insertJob(testDb.db, {
+        status: 'awaiting_review',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      });
+      const rejected = await insertJob(testDb.db, {
+        status: 'rejected',
+        reviewDecision: 'reject',
+        reviewNote: 'Audio out of sync',
+        reviewedAt: new Date('2026-01-03T00:00:00.000Z'),
+        createdAt: new Date('2026-01-02T00:00:00.000Z'),
+      });
+
+      const response = await service.list();
+
+      expect(JobListResponseSchema.parse(response)).toEqual(response);
+      const { jobs } = response;
+      expect(jobs.find((j) => j.id === rejected.id)?.review).toEqual({
+        decision: 'reject',
+        note: 'Audio out of sync',
+        reviewedAt: '2026-01-03T00:00:00.000Z',
+      });
+      expect(jobs.find((j) => j.id === waiting.id)?.review).toBeNull();
+    });
   });
 });

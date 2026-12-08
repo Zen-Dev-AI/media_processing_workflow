@@ -32,7 +32,14 @@ export function toJob(row: JobRecord): Job {
       contentType: row.sourceContentType,
     },
     metadata: row.mediaMetadata ?? null,
-    // The review columns arrive with the job_steps migration (task 3.1).
-    review: null,
+    // The reviewer's id stays internal: the app has one user (design D8).
+    review:
+      row.reviewDecision && row.reviewedAt
+        ? {
+            decision: row.reviewDecision,
+            note: row.reviewNote,
+            reviewedAt: row.reviewedAt.toISOString(),
+          }
+        : null,
   };
 }

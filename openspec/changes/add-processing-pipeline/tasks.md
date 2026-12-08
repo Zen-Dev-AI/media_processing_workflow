@@ -40,7 +40,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 3. Database
 
-- [ ] 3.1 Add the `job_steps` table (D2) and the review columns on `jobs` (`review_decision`, `review_note`, `reviewed_at`, `reviewed_by` with `ON DELETE SET NULL`) to `packages/db` with `ON DELETE CASCADE` to `jobs` and primary key `(job_id, name)`, and generate a migration with `pnpm db:generate`. Add `job_steps` to the truncate lists in `@repo/db/testing` and `apps/e2e/fixtures/db.fixture.ts`. Verify:
+- [x] 3.1 Add the `job_steps` table (D2) and the review columns on `jobs` (`review_decision`, `review_note`, `reviewed_at`, `reviewed_by` with `ON DELETE SET NULL`) to `packages/db` with `ON DELETE CASCADE` to `jobs` and primary key `(job_id, name)`, and generate a migration with `pnpm db:generate`. Add `job_steps` to the truncate lists in `@repo/db/testing` and `apps/e2e/fixtures/db.fixture.ts`. Verify:
   - the generated SQL creates only that table and adds only the review columns;
   - `pnpm db:migrate` applies it to the dev database;
   - the db, api and worker unit tests (PGlite) pass.
