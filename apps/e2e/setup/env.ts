@@ -11,6 +11,13 @@ export const TEST_DATABASE_URL =
   process.env.E2E_DATABASE_URL ??
   'postgresql://postgres:postgres@localhost:5433/app_db_test';
 
+/**
+ * Temporal task queue for the suite's own worker. A separate queue keeps e2e
+ * jobs away from a dev worker (which polls `media-processing`) and the reverse.
+ */
+export const TEST_TASK_QUEUE =
+  process.env.E2E_TEMPORAL_TASK_QUEUE ?? 'media-processing-e2e';
+
 /** Name of the test database, from the last segment of its URL. */
 export const TEST_DATABASE_NAME = new URL(TEST_DATABASE_URL).pathname.slice(1);
 

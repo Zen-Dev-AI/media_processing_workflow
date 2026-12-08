@@ -39,9 +39,9 @@
 
 ## 7. End-to-end tests (`apps/e2e`)
 
-- [ ] 7.1 Add a worker `webServer` entry using the test database and the `media-processing-e2e` task queue, pass the same queue to the e2e API, and add `jobs` to the `TRUNCATE` in `db.fixture.ts`; verify the existing todos suite still passes
-- [ ] 7.2 Add `tests/jobs.spec.ts`: API contract tests (create with default and `fail` scenario, 400 on an invalid scenario, list parsed with `@repo/contracts` schemas) and browser tests (a succeeding job and a failing job with its error message both reach their final status on the jobs page without a reload; no mutating controls), and verify `pnpm test:e2e` passes
-- [ ] 7.3 Update `docs/testing.md` with the Temporal precondition, the e2e worker and its separate task queue, and verify the documented steps run on a fresh `docker compose up`
+- [x] 7.1 Add a worker `webServer` entry using the test database and the `media-processing-e2e` task queue, pass the same queue to the e2e API, and add `jobs` to the `TRUNCATE` in `db.fixture.ts`; verify the existing todos suite still passes
+- [x] 7.2 Add `tests/jobs.spec.ts`: API contract tests (create with default and `fail` scenario, 400 on an invalid scenario, list parsed with `@repo/contracts` schemas) and browser tests (a succeeding job and a failing job with its error message both reach their final status on the jobs page without a reload; no mutating controls), and verify `pnpm test:e2e` passes
+- [x] 7.3 Update `docs/testing.md` with the Temporal precondition, the e2e worker and its separate task queue, and verify the documented steps run on a fresh `docker compose up`
 
 ## 8. Verification
 

@@ -19,7 +19,9 @@ export const test = base.extend<DbFixtures>({
   },
   resetDb: async ({ db }, use) => {
     const reset = async () => {
-      await db.execute(sql`TRUNCATE TABLE todos RESTART IDENTITY CASCADE`);
+      await db.execute(
+        sql`TRUNCATE TABLE todos, jobs RESTART IDENTITY CASCADE`,
+      );
     };
     await use(reset);
   },

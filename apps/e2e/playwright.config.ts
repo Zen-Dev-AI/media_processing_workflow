@@ -3,6 +3,7 @@ import {
   API_PORT,
   API_URL,
   TEST_DATABASE_URL,
+  TEST_TASK_QUEUE,
   WEB_PORT,
   WEB_URL,
 } from './setup/env.js';
@@ -37,6 +38,20 @@ export default defineConfig({
         API_PORT: String(API_PORT),
         DATABASE_URL: TEST_DATABASE_URL,
         CORS_ORIGIN: WEB_URL,
+        TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
+      },
+    },
+    {
+      // The worker serves no HTTP, so wait for its "polling" log line instead.
+      // It needs the Temporal dev server from `docker compose up`.
+      command:
+        'pnpm --filter @repo/worker build && pnpm --filter @repo/worker start',
+      wait: { stdout: /Polling task queue/ },
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        DATABASE_URL: TEST_DATABASE_URL,
+        TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
       },
     },
     {
