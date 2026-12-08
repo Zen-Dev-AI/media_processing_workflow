@@ -80,6 +80,39 @@ export function sourceKey(jobId: string): string {
   return `jobs/${jobId}/source`;
 }
 
+// A job's outputs, all under `jobs/<id>/outputs/` so IAM can grant the API
+// read access to outputs but not to sources
+// (openspec/changes/add-processing-pipeline/design.md, D2).
+
+/** Prefix of every output of a job, ending in `/`. */
+export function outputsPrefix(jobId: string): string {
+  return `jobs/${jobId}/outputs/`;
+}
+
+export function thumbnailKey(jobId: string): string {
+  return `${outputsPrefix(jobId)}thumbnail.jpg`;
+}
+
+export function previewKey(jobId: string): string {
+  return `${outputsPrefix(jobId)}preview.mp4`;
+}
+
+export function hlsMasterPlaylistKey(jobId: string): string {
+  return `${outputsPrefix(jobId)}hls/master.m3u8`;
+}
+
+/** Folder of one HLS rendition (e.g. `360p`), ending in `/`; its segments live here. */
+export function hlsRenditionPrefix(jobId: string, rendition: string): string {
+  return `${outputsPrefix(jobId)}hls/${rendition}/`;
+}
+
+export function hlsRenditionPlaylistKey(
+  jobId: string,
+  rendition: string,
+): string {
+  return `${hlsRenditionPrefix(jobId, rendition)}index.m3u8`;
+}
+
 /**
  * The job id of a landing-bucket key, or null when the key was not created
  * by an upload permission (anything but `uploads/<uuid>`).
@@ -91,3 +124,46 @@ export function parseUploadKey(key: string): string | null {
   const result = z.uuid().safeParse(key.slice(UPLOAD_KEY_PREFIX.length));
   return result.success ? result.data : null;
 }
+
+// Upload events that failed on every attempt are set aside in the dead-letter
+// queue; they can be listed and moved back (design D11).
+
+/** Most set-aside events a listing returns. */
+export const SET_ASIDE_EVENTS_LIST_MAX = 10;
+
+export const SetAsideEventSchema = z.object({
+  messageId: z.string().min(1),
+  /** The upload the event refers to, or null when the event cannot be read. */
+  uploadKey: z.string().min(1).nullable(),
+  firstReceivedAt: z.iso.datetime(),
+  /** Times the event was received, including views of this listing. */
+  receiveCount: z.int().nonnegative(),
+});
+export type SetAsideEvent = z.infer<typeof SetAsideEventSchema>;
+
+export const MOVE_STATUSES = [
+  'running',
+  'completed',
+  'cancelling',
+  'cancelled',
+  'failed',
+] as const;
+export const MoveStatusSchema = z.enum(MOVE_STATUSES);
+export type MoveStatus = z.infer<typeof MoveStatusSchema>;
+
+/** `GET /ingestion/set-aside-events`. */
+export const SetAsideEventsResponseSchema = z.object({
+  /** Approximate number of events in the dead-letter queue. */
+  count: z.int().nonnegative(),
+  events: z.array(SetAsideEventSchema).max(SET_ASIDE_EVENTS_LIST_MAX),
+  /** The latest move back to the upload event queue, or null if none. */
+  move: z
+    .object({
+      status: MoveStatusSchema,
+      movedCount: z.int().nonnegative(),
+    })
+    .nullable(),
+});
+export type SetAsideEventsResponse = z.infer<
+  typeof SetAsideEventsResponseSchema
+>;

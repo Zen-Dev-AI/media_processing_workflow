@@ -137,7 +137,7 @@ describe('IngestionService', () => {
     expect((await getJob(testDb.db, JOB_ID)).status).toBe('running');
   });
 
-  it.each(['succeeded', 'failed'] as const)(
+  it.each(['succeeded', 'rejected', 'failed'] as const)(
     'does not start a job that is already %s',
     async (status) => {
       await insertJob(testDb.db, { id: JOB_ID, status });

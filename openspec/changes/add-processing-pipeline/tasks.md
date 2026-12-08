@@ -27,7 +27,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - the graph has no cycles;
   - edges only go forward in `STEP_NAMES` order;
   - the module imports nothing from `zod`.
-- [ ] 2.2 Add to `jobs.ts` and `uploads.ts`:
+- [x] 2.2 Add to `jobs.ts` and `uploads.ts`:
   - `awaiting_review` and `rejected` in `JOB_STATUSES`, `ReviewSchema` on `JobSchema`, and `ReviewRequestSchema` (`approve`, or `reject` with a 1–1000 character note) (D8, D13);
   - `StepStatusSchema`, `StepSchema`, `JobDetailSchema` and `JobDetailResponseSchema` (D8);
   - the output key helpers under `jobs/<id>/outputs/` (D2);

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   CreateUploadRequestSchema,
+  hlsMasterPlaylistKey,
+  hlsRenditionPlaylistKey,
+  hlsRenditionPrefix,
   MAX_UPLOAD_BYTES,
+  outputsPrefix,
   parseUploadKey,
+  previewKey,
+  SetAsideEventsResponseSchema,
   sourceKey,
+  thumbnailKey,
   uploadKey,
 } from './uploads.js';
 
@@ -104,5 +111,60 @@ describe('object keys', () => {
     sourceKey(JOB_ID),
   ])('rejects key "%s"', (key) => {
     expect(parseUploadKey(key)).toBeNull();
+  });
+});
+
+describe('output keys', () => {
+  it('puts every output under jobs/<id>/outputs/', () => {
+    expect(outputsPrefix(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/`);
+    expect(thumbnailKey(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/thumbnail.jpg`);
+    expect(previewKey(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/preview.mp4`);
+    expect(hlsMasterPlaylistKey(JOB_ID)).toBe(
+      `jobs/${JOB_ID}/outputs/hls/master.m3u8`,
+    );
+    expect(hlsRenditionPrefix(JOB_ID, '360p')).toBe(
+      `jobs/${JOB_ID}/outputs/hls/360p/`,
+    );
+    expect(hlsRenditionPlaylistKey(JOB_ID, '720p')).toBe(
+      `jobs/${JOB_ID}/outputs/hls/720p/index.m3u8`,
+    );
+  });
+
+  it('never overlaps the source key', () => {
+    expect(sourceKey(JOB_ID).startsWith(outputsPrefix(JOB_ID))).toBe(false);
+  });
+});
+
+describe('SetAsideEventsResponseSchema', () => {
+  it('accepts events, including one that cannot be read', () => {
+    const result = SetAsideEventsResponseSchema.safeParse({
+      count: 2,
+      events: [
+        {
+          messageId: 'm-1',
+          uploadKey: uploadKey(JOB_ID),
+          firstReceivedAt: '2026-12-08T10:00:00.000Z',
+          receiveCount: 4,
+        },
+        {
+          messageId: 'm-2',
+          uploadKey: null,
+          firstReceivedAt: '2026-12-08T10:00:01.000Z',
+          receiveCount: 1,
+        },
+      ],
+      move: { status: 'running', movedCount: 1 },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts an empty queue with no move', () => {
+    expect(
+      SetAsideEventsResponseSchema.safeParse({
+        count: 0,
+        events: [],
+        move: null,
+      }).success,
+    ).toBe(true);
   });
 });

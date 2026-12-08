@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { JobStatus } from '@repo/contracts/jobs';
+import { isFinalJobStatus, type JobStatus } from '@repo/contracts/jobs';
 import { parseUploadKey, sourceKey } from '@repo/contracts/uploads';
 import { and, type Database, eq, jobs, sql } from '@repo/db';
 import type { EnvConfig } from '../config/env.schema.js';
@@ -20,8 +20,6 @@ export const START_FAILED_MESSAGE = 'Could not start processing';
  * timeout (design D6, D7).
  */
 export type HandleResult = 'done' | 'retry';
-
-const FINAL_STATUSES: readonly JobStatus[] = ['succeeded', 'failed'];
 
 /**
  * Turns upload-finished events into jobs (design D7). Events arrive at least
@@ -111,7 +109,7 @@ export class IngestionService {
 
     // 4. A job that already ended (e.g. failed after start retries) stays so.
     const status = await this.findStatus(jobId);
-    if (status && FINAL_STATUSES.includes(status)) {
+    if (status && isFinalJobStatus(status)) {
       return 'done';
     }
 

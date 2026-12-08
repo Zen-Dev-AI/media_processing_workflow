@@ -32,5 +32,7 @@ export function toJob(row: JobRecord): Job {
       contentType: row.sourceContentType,
     },
     metadata: row.mediaMetadata ?? null,
+    // The review columns arrive with the job_steps migration (task 3.1).
+    review: null,
   };
 }
