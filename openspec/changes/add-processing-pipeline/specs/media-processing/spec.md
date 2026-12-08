@@ -8,7 +8,7 @@ Defines the processing steps every job runs, the files each step produces from t
 
 ### Requirement: Processing steps
 
-Every job SHALL run the same steps in this order: `promote`, then `probe`, then the output steps `thumbnail`, `preview`, `hls_360p`, `hls_720p` and `hls_1080p` side by side, and last `hls_playlist` once every `hls_*` rendition step has ended. A step SHALL start only after every step it follows has ended.
+Every job SHALL run the same steps in this order: `promote`, then `probe`, then the output steps `thumbnail`, `preview`, `hls_360p`, `hls_720p` and `hls_1080p` side by side, then `hls_playlist` once every `hls_*` rendition step has ended, and last `qc_review` once `thumbnail`, `preview` and `hls_playlist` have ended. A step SHALL start only after every step it follows has ended.
 
 #### Scenario: Output steps run side by side
 
@@ -30,7 +30,7 @@ Each job SHALL have one record per step, created when processing begins, with th
 #### Scenario: Records created when processing begins
 
 - **WHEN** a job's processing begins
-- **THEN** the job has a record for each of its 8 steps, each `pending`
+- **THEN** the job has a record for each of its 9 steps, each `pending`
 
 #### Scenario: Step retried after an error
 
@@ -129,6 +129,34 @@ A failing output step SHALL NOT stop the other output steps. When an output step
 - **WHEN** the job ends
 - **THEN** `thumbnail` is `failed` with its error message
 - **AND** `preview` and the HLS steps succeeded and their files are available
+
+### Requirement: QC review step
+
+The `qc_review` step SHALL run only when every output step that was not skipped succeeded; otherwise it SHALL be `skipped`. While it runs it SHALL wait, without a time limit, for a person to approve or reject the job's outputs. An approval SHALL make it `succeeded`; a rejection SHALL make it `failed` with the error message `Rejected: ` followed by the reviewer's note.
+
+#### Scenario: Waiting for review
+
+- **GIVEN** a job whose output steps all succeeded or were skipped
+- **WHEN** its `hls_playlist` step has ended
+- **THEN** its `qc_review` step is `running` and stays so until a decision is made
+
+#### Scenario: Approved
+
+- **GIVEN** a job whose `qc_review` step is waiting
+- **WHEN** a signed-in user approves it
+- **THEN** the `qc_review` step is `succeeded`
+
+#### Scenario: Rejected
+
+- **GIVEN** a job whose `qc_review` step is waiting
+- **WHEN** a signed-in user rejects it with the note `Audio out of sync`
+- **THEN** the `qc_review` step is `failed` with the error message `Rejected: Audio out of sync`
+
+#### Scenario: Nothing to review
+
+- **GIVEN** a job whose `preview` step failed
+- **WHEN** the job ends
+- **THEN** its `qc_review` step is `skipped`
 
 ### Requirement: Outputs are delivered through short-lived links
 

@@ -4,16 +4,17 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 1. Spike and dependencies
 
-- [ ] 1.1 Run the D12 spike (throwaway code, not committed) against the deployed dev stage and record the results in design.md D12:
+- [x] 1.1 Run the D12 spike (throwaway code, not committed) against the deployed dev stage and record the results in design.md D12:
   - (1) produce a 360p HLS rendition of `test-fixtures/media/clip.mp4` with ffmpeg, upload it under a `jobs/<uuid>/outputs/hls/` key, add a temporary CORS rule for `http://localhost:3000`, and play a rewritten playlist with signed segment links in Chromium with hls.js, the playlist served by a local endpoint that requires a bearer header;
   - (2) render a custom React Flow 13 node in the web app (package name, CSS import, node API);
   - (3) find the minimal ApiRole permissions for `StartMessageMoveTask` and `ListMessageMoveTasks` on the DLQ and how long moving 2 messages takes;
   - (4) create or update a Temporal Schedule at startup with SDK 1.27, and read a failed run's message;
-  - (5) capture ffmpeg 9.1's `-progress pipe:1` output.
+  - (5) capture ffmpeg 9.1's `-progress pipe:1` output;
+  - (6) a Workflow Update with a validator: refused, accepted, and sent after the run completed (D13).
 
   If (1) fails, stop and revisit D7 with the user.
 
-- [ ] 1.2 Add the dependencies, pinned to exact versions:
+- [x] 1.2 Add the dependencies, pinned to exact versions:
   - `@xyflow/react` and `hls.js` to `apps/web`;
   - `@aws-sdk/lib-storage` to `apps/worker`.
 
@@ -27,18 +28,20 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - edges only go forward in `STEP_NAMES` order;
   - the module imports nothing from `zod`.
 - [ ] 2.2 Add to `jobs.ts` and `uploads.ts`:
+  - `awaiting_review` and `rejected` in `JOB_STATUSES`, `ReviewSchema` on `JobSchema`, and `ReviewRequestSchema` (`approve`, or `reject` with a 1–1000 character note) (D8, D13);
   - `StepStatusSchema`, `StepSchema`, `JobDetailSchema` and `JobDetailResponseSchema` (D8);
   - the output key helpers under `jobs/<id>/outputs/` (D2);
   - the set-aside event schemas (count, events with upload key or null, first-received time, receive count, move status) (D11).
 
   Verify `pnpm --filter @repo/contracts test` covers:
   - each key helper;
-  - a valid and an invalid job detail (progress outside 0–100, unknown step name).
+  - a valid and an invalid job detail (progress outside 0–100, unknown step name);
+  - review requests: approve without a note, reject with a note, and reject without a note refused.
 
 ## 3. Database
 
-- [ ] 3.1 Add the `job_steps` table (D2) to `packages/db` with `ON DELETE CASCADE` to `jobs` and primary key `(job_id, name)`, and generate a migration with `pnpm db:generate`. Add `job_steps` to the truncate lists in `@repo/db/testing` and `apps/e2e/fixtures/db.fixture.ts`. Verify:
-  - the generated SQL creates only that table;
+- [ ] 3.1 Add the `job_steps` table (D2) and the review columns on `jobs` (`review_decision`, `review_note`, `reviewed_at`, `reviewed_by` with `ON DELETE SET NULL`) to `packages/db` with `ON DELETE CASCADE` to `jobs` and primary key `(job_id, name)`, and generate a migration with `pnpm db:generate`. Add `job_steps` to the truncate lists in `@repo/db/testing` and `apps/e2e/fixtures/db.fixture.ts`. Verify:
+  - the generated SQL creates only that table and adds only the review columns;
   - `pnpm db:migrate` applies it to the dev database;
   - the db, api and worker unit tests (PGlite) pass.
 
@@ -59,7 +62,8 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 ## 5. Worker
 
 - [ ] 5.1 Update the status activities and add `StepRecorder` (D3):
-  - `markRunning` inserts the 8 pending steps in the same transaction;
+  - `markRunning` inserts the 9 pending steps in the same transaction;
+  - add `markAwaitingReview` (job `running → awaiting_review`, `qc_review` running) and `markReviewed` (job `awaiting_review → succeeded | rejected` with the review columns; `qc_review` succeeded, or failed with `Rejected: <note>`) (D13);
   - `markSucceeded(jobId)` takes no metadata;
   - add `markStepFailed` and `markStepsSkipped`;
   - every step and job write is guarded (final statuses never change);
@@ -100,7 +104,9 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - audio-only;
   - `thumbnail` failing while the others succeed (job failed with `thumbnail: ...`, run failed with the same message);
   - `probe` failing (outputs skipped);
-  - no rendition succeeding (`hls_playlist` skipped).
+  - no rendition succeeding (`hls_playlist` skipped);
+  - the QC gate (D13): the run waits at `awaiting_review`; an approve Update completes it with `{ status: 'succeeded' }`; a reject Update with a note completes it with `{ status: 'rejected' }`; the validator refuses an Update before outputs are ready, a second Update, and a rejection without a note (`NotAwaitingReview`, `NoteRequired`);
+  - a failed output step skipping `qc_review`.
 - [ ] 5.6 Add the second worker for the transcode queue (D6), with `TRANSCODE_TASK_QUEUE` (default `media-processing-transcode`) and `TRANSCODE_CONCURRENCY` (default 2) in the env schema and `.env.example`. Verify:
   - env-schema tests cover the defaults;
   - with `pnpm dev` and the dev stage, uploading `clip.mp4` through the web app ends `succeeded` with every expected step and output in the media bucket (`aws s3 ls` under `jobs/<id>/outputs/`);
@@ -112,7 +118,8 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify the activity tests run on the time-skipping test environment and PGlite, and cover:
   - a terminated run giving `failed` with `Processing ended unexpectedly`, running steps failed and pending steps skipped;
-  - a completed run giving `succeeded`;
+  - a completed run giving `succeeded`, or `rejected` with the note, from the run's result;
+  - a job `awaiting_review` with its run still running left unchanged;
   - a failed run giving its message;
   - a running run and a missing run leaving the job unchanged.
 
@@ -135,6 +142,8 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - unit tests with a stubbed `SQSClient` cover peeking without deleting (`VisibilityTimeout=0`, de-duplication by message id), unreadable bodies giving a null key, the 409, and the move status;
   - the controller tests cover 401.
 - [ ] 6.5 Update `docs/architecture.md` (the new routes, signed links and HLS playlist rewriting, the set-aside events flow) and `docs/running-locally.md` (`INGEST_DLQ_URL`; curl/PowerShell examples for `GET /jobs/:id`, the master playlist and the set-aside events). Verify the examples run as written against `pnpm dev` and the dev stage.
+
+- [ ] 6.6 Add `POST /jobs/:id/review` (D13): validate the body with `ReviewRequestSchema`, call the run's `submitReview` Update with the signed-in user's id through the Temporal client, and map `NotAwaitingReview` and `WorkflowNotFoundError` to 409, `NoteRequired` to 400, an unknown job to 404, and an unreachable Temporal to 503 `Could not record the review, try again`; answer 200 with the job. Verify unit tests with a fake Update starter cover every scenario in specs/jobs "Review a job" and the 503.
 
 ## 7. Web
 
@@ -167,9 +176,12 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 - [ ] 7.5 Update `docs/running-locally.md` (the browser walkthrough: open a job, watch the graph, play the outputs, the set-aside events page) and `AGENTS.md` if the web layout rules need the new page folders. Verify the walkthrough steps match the app.
 
+- [ ] 7.6 Add the review panel to the job page (D9, D13): while the job is `awaiting_review`, the stream (or the audio preview), the metadata, Approve, and Reject with a required note (the form refuses an empty note); after a decision, the decision, note and time; status badges for `awaiting_review` and `rejected` on both pages. Verify a unit test of the form's note rule, and in the browser against dev that approving and rejecting a job each end it as specified and the panel then shows the decision.
+
 ## 8. End-to-end tests
 
 - [ ] 8.1 Update `apps/e2e`:
+  - jobs now stop at `awaiting_review`: add `approveJob` and `rejectJob` helpers, and make the existing tests that expect `succeeded` approve the job first (or expect `awaiting_review`);
   - pass `TRANSCODE_TASK_QUEUE=media-processing-e2e-transcode`, `FFMPEG_PATH` and `RECONCILE_INTERVAL` to the worker, and `INGEST_DLQ_URL` (from the e2e stage outputs) to the API, in `playwright.config.ts`;
   - change "jobs have no controls" to allow exactly one link per row, to the job page;
   - add `getJob` and a `waitForFinalJobDetail` helper.
@@ -177,7 +189,8 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   Verify `pnpm test:e2e` passes against the deployed e2e stage.
 
 - [ ] 8.2 Add `tests/processing.spec.ts`. API cases:
-  - `clip.mp4` succeeds: 8 steps with `hls_720p` and `hls_1080p` skipped; the thumbnail link returns a JPEG; the preview link returns `video/mp4`; the master playlist lists only 360p; the rendition playlist's segment links each return 200;
+  - review: reject without a note gets 400; reject with a note gives `rejected` with the note and outputs still available; a second decision gets 409; a decision on a `running` job gets 409; 401 without a token;
+  - `clip.mp4` reaches `awaiting_review` and, once approved, `succeeded`: 9 steps with `hls_720p` and `hls_1080p` skipped; the thumbnail link returns a JPEG; the preview link returns `video/mp4`; the master playlist lists only 360p; the rendition playlist's segment links each return 200;
   - `tone.m4a` succeeds with thumbnail and HLS skipped and an `audio/mp4` preview; its master playlist gets 404;
   - `not-media.mp4` fails at `probe` with outputs skipped;
   - `GET /jobs/:id` gives 404 for an unknown id and 401 without a token.
@@ -187,7 +200,8 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - the thumbnail is shown;
   - the preview and the HLS player start playing (`currentTime` advances);
   - an unknown job shows "Job not found";
-  - a signed-out visit returns to the job page after sign-in.
+  - a signed-out visit returns to the job page after sign-in;
+  - the review panel: watch the stream, approve, and see `succeeded` with the approval; on another job, reject with a note and see `rejected`; Reject with an empty note is refused.
 
   Verify the tests pass.
 
