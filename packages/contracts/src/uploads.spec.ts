@@ -9,7 +9,11 @@ import {
 
 const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
 
-const valid = { filename: 'clip.mp4', contentType: 'video/mp4', sizeBytes: 1024 };
+const valid = {
+  filename: 'clip.mp4',
+  contentType: 'video/mp4',
+  sizeBytes: 1024,
+};
 
 describe('CreateUploadRequestSchema', () => {
   it.each(['video/mp4', 'video/quicktime', 'audio/mpeg', 'audio/x-m4a'])(
@@ -21,14 +25,18 @@ describe('CreateUploadRequestSchema', () => {
     },
   );
 
-  it.each(['application/pdf', 'image/png', 'video', 'text/plain', 'video/', ''])(
-    'rejects content type "%s"',
-    (contentType) => {
-      expect(
-        CreateUploadRequestSchema.safeParse({ ...valid, contentType }).success,
-      ).toBe(false);
-    },
-  );
+  it.each([
+    'application/pdf',
+    'image/png',
+    'video',
+    'text/plain',
+    'video/',
+    '',
+  ])('rejects content type "%s"', (contentType) => {
+    expect(
+      CreateUploadRequestSchema.safeParse({ ...valid, contentType }).success,
+    ).toBe(false);
+  });
 
   it('accepts sizes from 1 byte to MAX_UPLOAD_BYTES', () => {
     for (const sizeBytes of [1, MAX_UPLOAD_BYTES]) {
