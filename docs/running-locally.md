@@ -329,9 +329,10 @@ pnpm --filter @repo/web start
    The access token expires after 15 minutes; sign in again for a new one.
 
 3. **Upload walkthrough in the browser** (needs the `dev` stage deployed and the worker running):
-   - Open `http://localhost:3000/jobs`.
+   - Open `http://localhost:3000/jobs`. Signed out, you land on the sign-in page; follow **Sign up**, create an account, and you are taken back to the jobs page with your email in the header.
    - Upload `test-fixtures/media/clip.mp4`. The job appears as `queued`, then reaches `succeeded` with its duration, resolution and codecs, without a reload.
-   - Reload the page to confirm the job is kept in PostgreSQL.
+   - Reload the page: you stay signed in (the refresh cookie gets a new access token) and the job is still there (kept in PostgreSQL).
+   - **Sign out**, then reload or open `/jobs`: you get the sign-in page.
 
 ---
 

@@ -33,7 +33,8 @@ Guidelines for coding agents and contributors working in this monorepo.
    - The app runs TanStack Start in SPA mode (no SSR, no server functions). Read config from `import.meta.env.VITE_*` via `lib/config.ts`, never `process.env`.
    - `router.tsx` is the only file at the `src` root (the TanStack Start entry). Everything else lives in a folder.
    - `api/`: API calls and query options. `lib/`: `config.ts` (env/config), `utils.ts` (`cn`), `helpers.ts` (reusable helpers).
-   - `pages/`: file-based routes, one folder per page (`pages/jobs/index.tsx`). Page-only code goes in that page's `components/`, `hooks/` or `lib/`, which the route generator ignores.
+   - `pages/`: file-based routes, one folder per page (`pages/sign-in/index.tsx`). Pages for signed-in users go under the pathless `pages/_signed-in/` layout (`pages/_signed-in/jobs/index.tsx` is `/jobs`), whose `beforeLoad` sends signed-out visitors to sign in. Page-only code goes in that page's `components/`, `hooks/` or `lib/`, which the route generator ignores.
+   - `auth/`: the in-memory session (`session.ts`) and the sign-in redirect check. API calls that need a signed-in user use `api` from `src/api/client.ts`, which adds the bearer token and refreshes it on 401.
    - `components/`: components shared across pages. `components/ui/` holds shadcn primitives and `components/layouts/` the app shell.
    - `styles/globals.css` holds Tailwind and the shadcn theme; `generated/routeTree.gen.ts` is generated, never edit it.
 

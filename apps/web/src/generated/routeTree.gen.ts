@@ -9,48 +9,87 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './../pages/__root'
+import { Route as SignedInRouteRouteImport } from './../pages/_signed-in/route'
 import { Route as homeIndexRouteImport } from './../pages/(home)/index'
-import { Route as JobsIndexRouteImport } from './../pages/jobs/index'
+import { Route as SignInIndexRouteImport } from './../pages/sign-in/index'
+import { Route as SignUpIndexRouteImport } from './../pages/sign-up/index'
+import { Route as SignedInJobsIndexRouteImport } from './../pages/_signed-in/jobs/index'
 
+const SignedInRouteRoute = SignedInRouteRouteImport.update({
+  id: '/_signed-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const homeIndexRoute = homeIndexRouteImport.update({
   id: '/(home)/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const JobsIndexRoute = JobsIndexRouteImport.update({
+const SignInIndexRoute = SignInIndexRouteImport.update({
+  id: '/sign-in/',
+  path: '/sign-in/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignUpIndexRoute = SignUpIndexRouteImport.update({
+  id: '/sign-up/',
+  path: '/sign-up/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignedInJobsIndexRoute = SignedInJobsIndexRouteImport.update({
   id: '/jobs/',
   path: '/jobs/',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => SignedInRouteRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof homeIndexRoute
-  '/jobs/': typeof JobsIndexRoute
+  '/sign-in/': typeof SignInIndexRoute
+  '/sign-up/': typeof SignUpIndexRoute
+  '/jobs/': typeof SignedInJobsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof homeIndexRoute
-  '/jobs': typeof JobsIndexRoute
+  '/sign-in': typeof SignInIndexRoute
+  '/sign-up': typeof SignUpIndexRoute
+  '/jobs': typeof SignedInJobsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/_signed-in': typeof SignedInRouteRouteWithChildren
   '/(home)/': typeof homeIndexRoute
-  '/jobs/': typeof JobsIndexRoute
+  '/sign-in/': typeof SignInIndexRoute
+  '/sign-up/': typeof SignUpIndexRoute
+  '/_signed-in/jobs/': typeof SignedInJobsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/jobs/'
+  fullPaths: '/' | '/sign-in/' | '/sign-up/' | '/jobs/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/jobs'
-  id: '__root__' | '/(home)/' | '/jobs/'
+  to: '/' | '/sign-in' | '/sign-up' | '/jobs'
+  id:
+    | '__root__'
+    | '/_signed-in'
+    | '/(home)/'
+    | '/sign-in/'
+    | '/sign-up/'
+    | '/_signed-in/jobs/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  SignedInRouteRoute: typeof SignedInRouteRouteWithChildren
   homeIndexRoute: typeof homeIndexRoute
-  JobsIndexRoute: typeof JobsIndexRoute
+  SignInIndexRoute: typeof SignInIndexRoute
+  SignUpIndexRoute: typeof SignUpIndexRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/_signed-in': {
+      id: '/_signed-in'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof SignedInRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/(home)/': {
       id: '/(home)/'
       path: '/'
@@ -58,19 +97,47 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof homeIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/jobs/': {
-      id: '/jobs/'
+    '/sign-in/': {
+      id: '/sign-in/'
+      path: '/sign-in'
+      fullPath: '/sign-in/'
+      preLoaderRoute: typeof SignInIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-up/': {
+      id: '/sign-up/'
+      path: '/sign-up'
+      fullPath: '/sign-up/'
+      preLoaderRoute: typeof SignUpIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_signed-in/jobs/': {
+      id: '/_signed-in/jobs/'
       path: '/jobs'
       fullPath: '/jobs/'
-      preLoaderRoute: typeof JobsIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof SignedInJobsIndexRouteImport
+      parentRoute: typeof SignedInRouteRoute
     }
   }
 }
 
+interface SignedInRouteRouteChildren {
+  SignedInJobsIndexRoute: typeof SignedInJobsIndexRoute
+}
+
+const SignedInRouteRouteChildren: SignedInRouteRouteChildren = {
+  SignedInJobsIndexRoute: SignedInJobsIndexRoute,
+}
+
+const SignedInRouteRouteWithChildren = SignedInRouteRoute._addFileChildren(
+  SignedInRouteRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
+  SignedInRouteRoute: SignedInRouteRouteWithChildren,
   homeIndexRoute: homeIndexRoute,
-  JobsIndexRoute: JobsIndexRoute,
+  SignInIndexRoute: SignInIndexRoute,
+  SignUpIndexRoute: SignUpIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

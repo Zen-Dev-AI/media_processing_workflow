@@ -63,13 +63,11 @@ export const session = {
   },
 
   /** For `useSyncExternalStore`. */
-  subscribe(listener: () => void): () => void {
+  subscribe: (listener: () => void): (() => void) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
 
   /** For `useSyncExternalStore`: the user, which changes when the session does. */
-  getUser(): CurrentUser | null {
-    return state.user;
-  },
+  getUser: (): CurrentUser | null => state.user,
 };

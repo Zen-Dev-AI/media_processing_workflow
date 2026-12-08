@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { createRouter } from '@tanstack/react-router';
+import { setSignedOutHandler } from './api/client';
 import { routeTree } from './generated/routeTree.gen';
 
 export function getRouter() {
@@ -12,7 +13,7 @@ export function getRouter() {
     },
   });
 
-  return createRouter({
+  const router = createRouter({
     routeTree,
     context: {
       queryClient,
@@ -21,6 +22,18 @@ export function getRouter() {
     defaultPreloadStaleTime: 0,
     scrollRestoration: true,
   });
+
+  // A request found the sign-in ended (the refresh failed): drop cached data
+  // and ask the user to sign in, coming back to where they were.
+  setSignedOutHandler(() => {
+    queryClient.clear();
+    void router.navigate({
+      to: '/sign-in',
+      search: { redirect: router.state.location.href },
+    });
+  });
+
+  return router;
 }
 
 declare module '@tanstack/react-router' {

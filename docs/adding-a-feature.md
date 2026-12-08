@@ -37,13 +37,13 @@ Build each feature as a vertical slice: contracts, database, API, web app, e2e t
    - Call the shared ky instance (`api` from `./client`) and parse each response with its `@repo/contracts` schema (e.g. `JobListResponseSchema.parse(await api.get('jobs').json())`).
    - Define a query key factory (e.g. `jobKeys`) and `queryOptions(...)` helper for TanStack Query.
    - Reference: `apps/web/src/api/jobs.ts`
-2. Create the page folder `apps/web/src/pages/<entity>/`:
-   - `index.tsx` holds the route (`createFileRoute('/<entity>/')`) and the page component.
+2. Create the page folder `apps/web/src/pages/_signed-in/<entity>/` (signed-in users only; the pathless `_signed-in` layout sends others to sign in):
+   - `index.tsx` holds the route (`createFileRoute('/_signed-in/<entity>/')`, served at `/<entity>`) and the page component.
    - Components used only by this page go in `pages/<entity>/components/`, and other page-only code in `hooks/` or `lib/`. The route generator skips those three folder names.
    - Use `useQuery` / `useMutation` + `queryClient.invalidateQueries(...)` for server state.
    - Use `useForm` from `@tanstack/react-form` with Zod v4 Standard Schema validation (`validators: { onSubmit: ... }`) for forms with several fields.
    - Build UI from shadcn primitives in `~/components/ui` (add more with `pnpm dlx shadcn@latest add <name>` from `apps/web`, then `pnpm format`).
-   - Reference: `apps/web/src/pages/jobs/` (the page, its `components/` and `lib/`).
+   - Reference: `apps/web/src/pages/_signed-in/jobs/` (the page, its `components/` and `lib/`).
 3. Components shared by more than one page go in `apps/web/src/components/`. Add a nav link in `components/layouts/app-layout.tsx`.
 
 ## Step 5: Add Playwright E2E Tests (`apps/e2e`)

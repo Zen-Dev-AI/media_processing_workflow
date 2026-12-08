@@ -4,7 +4,7 @@ import { jobsQueryOptions } from '~/api/jobs';
 import { JobTable } from './components/job-table';
 import { UploadForm } from './components/upload-form';
 
-export const Route = createFileRoute('/jobs/')({
+export const Route = createFileRoute('/_signed-in/jobs/')({
   component: JobsPage,
 });
 
