@@ -16,7 +16,7 @@
 
 ## 3. Database (`@repo/db`)
 
-- [ ] 3.1 Add the D11 columns to `jobs` (`media_metadata` typed with `.$type<MediaMetadata>()`), run `pnpm db:generate`, edit the generated migration to start with `DELETE FROM jobs;`, and update `createTestDb` if needed; verify `pnpm db:migrate` applies cleanly on a database that holds walking-skeleton jobs and the PGlite helper still migrates
+- [x] 3.1 Add the D11 columns to `jobs` (`media_metadata` typed with `.$type<MediaMetadata>()`), run `pnpm db:generate`, edit the generated migration to start with `DELETE FROM jobs;`, and update `createTestDb` if needed; verify `pnpm db:migrate` applies cleanly on a database that holds walking-skeleton jobs and the PGlite helper still migrates
 
 ## 4. API: uploads, ingestion and the removed create endpoint (`apps/api`)
 
