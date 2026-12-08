@@ -15,7 +15,7 @@ function HomePage() {
         Turborepo + pnpm + NestJS 12 + Drizzle ORM + TanStack Start + Zod v4.
       </p>
       <Button asChild>
-        <Link to="/todos">Open Todos</Link>
+        <Link to="/jobs">Open Jobs</Link>
       </Button>
     </section>
   );

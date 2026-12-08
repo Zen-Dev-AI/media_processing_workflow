@@ -16,9 +16,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <Link to="/" className="font-semibold">
             Starter
           </Link>
-          <Link to="/todos" {...navLinkProps}>
-            Todos
-          </Link>
           <Link to="/jobs" {...navLinkProps}>
             Jobs
           </Link>

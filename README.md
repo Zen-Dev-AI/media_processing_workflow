@@ -6,8 +6,6 @@ Built on a TypeScript monorepo using **Turborepo**, **pnpm workspaces**, **NestJ
 
 Changes are planned and recorded with [OpenSpec](https://github.com/Fission-AI/OpenSpec): see [`openspec/`](./openspec) for the current specs and the history of changes.
 
-> The template's **Todos CRUD** slice is still in place as a reference and will be replaced by the media job features.
-
 ## Quick Start
 
 ```bash

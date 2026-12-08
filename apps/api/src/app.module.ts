@@ -10,7 +10,6 @@ import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IngestionModule } from './ingestion/ingestion.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
-import { TodosModule } from './todos/todos.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 
 @Module({
@@ -63,7 +62,6 @@ import { UploadsModule } from './uploads/uploads.module.js';
     HealthModule,
     IngestionModule,
     JobsModule,
-    TodosModule,
     UploadsModule,
   ],
   providers: [

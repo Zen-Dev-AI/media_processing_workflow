@@ -11,7 +11,6 @@
 import { Route as rootRouteImport } from './../pages/__root'
 import { Route as homeIndexRouteImport } from './../pages/(home)/index'
 import { Route as JobsIndexRouteImport } from './../pages/jobs/index'
-import { Route as TodosIndexRouteImport } from './../pages/todos/index'
 
 const homeIndexRoute = homeIndexRouteImport.update({
   id: '/(home)/',
@@ -23,40 +22,31 @@ const JobsIndexRoute = JobsIndexRouteImport.update({
   path: '/jobs/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TodosIndexRoute = TodosIndexRouteImport.update({
-  id: '/todos/',
-  path: '/todos/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof homeIndexRoute
   '/jobs/': typeof JobsIndexRoute
-  '/todos/': typeof TodosIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof homeIndexRoute
   '/jobs': typeof JobsIndexRoute
-  '/todos': typeof TodosIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/(home)/': typeof homeIndexRoute
   '/jobs/': typeof JobsIndexRoute
-  '/todos/': typeof TodosIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/jobs/' | '/todos/'
+  fullPaths: '/' | '/jobs/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/jobs' | '/todos'
-  id: '__root__' | '/(home)/' | '/jobs/' | '/todos/'
+  to: '/' | '/jobs'
+  id: '__root__' | '/(home)/' | '/jobs/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   homeIndexRoute: typeof homeIndexRoute
   JobsIndexRoute: typeof JobsIndexRoute
-  TodosIndexRoute: typeof TodosIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -75,20 +65,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof JobsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/todos/': {
-      id: '/todos/'
-      path: '/todos'
-      fullPath: '/todos/'
-      preLoaderRoute: typeof TodosIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   homeIndexRoute: homeIndexRoute,
   JobsIndexRoute: JobsIndexRoute,
-  TodosIndexRoute: TodosIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

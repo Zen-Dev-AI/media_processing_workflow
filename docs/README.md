@@ -7,5 +7,5 @@ Welcome to the documentation for **media_processing_workflow**, a media processi
 - [Getting Started](./getting-started.md) — Quick overview, environment variable reference, and common root commands.
 - [Running Locally](./running-locally.md) — Detailed local setup: Docker Postgres lifecycle, dev & production servers, verification, local E2E, and troubleshooting.
 - [Architecture](./architecture.md) — Monorepo topology, dependency boundaries, TypeScript configs, ESM conventions, and Turborepo task graph.
-- [Adding a Feature](./adding-a-feature.md) — End-to-end guide to building a new vertical slice using the Todos CRUD template (Zod contracts, Drizzle, NestJS, TanStack Query, TanStack Form, Playwright).
+- [Adding a Feature](./adding-a-feature.md) — End-to-end guide to building a new vertical slice, with the jobs and uploads features as references (Zod contracts, Drizzle, NestJS, TanStack Query, TanStack Form, Playwright).
 - [Testing](./testing.md) — Vitest unit tests, Playwright E2E architecture, database fixtures, and local test execution.

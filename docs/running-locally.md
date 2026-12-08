@@ -278,9 +278,10 @@ pnpm --filter @repo/web start
    curl http://localhost:3001/health
    # Expected: {"status":"ok"}
    ```
-2. **Todos CRUD walkthrough in the browser:**
-   - Open `http://localhost:3000/todos`.
-   - Create a todo, check it off, edit it, reload the page to confirm PostgreSQL persistence, and delete it.
+2. **Upload walkthrough in the browser** (needs the `dev` stage deployed and the worker running):
+   - Open `http://localhost:3000/jobs`.
+   - Upload `test-fixtures/media/clip.mp4`. The job appears as `queued`, then reaches `succeeded` with its duration, resolution and codecs, without a reload.
+   - Reload the page to confirm the job is kept in PostgreSQL.
 
 ---
 
@@ -311,6 +312,6 @@ pnpm test:e2e
 | `cdk deploy` fails with `SSM parameter /cdk-bootstrap/... not found` or `Has the environment been bootstrapped?`                    | Bootstrap the account once (see [Bootstrap the account](#bootstrap-the-account-once-per-account-and-region)).                                                                                                                 |
 | Worker exits with `ffprobe not found`                                                                                               | Install FFmpeg (see Prerequisites) and open a new terminal, or set `FFPROBE_PATH` in `apps/worker/.env` to the full path of `ffprobe`.                                                                                        |
 | Temporal logs `unable to open database file (14)`                                                                                   | The Temporal data volume is not writable by the container's non-root `temporal` user. Keep the volume mounted at `/home/temporal` (as in `docker-compose.yml`), then recreate it with the "Wipe Temporal history only" steps. |
-| `relation "todos" does not exist`                                                                                                   | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                   |
+| `relation "jobs" does not exist`                                                                                                    | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                   |
 | Port `3000`, `3001`, or `5433` already in use                                                                                       | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`).                                                                   |
 | TypeScript complains about missing exports from `@repo/contracts` or `@repo/db`                                                     | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                              |

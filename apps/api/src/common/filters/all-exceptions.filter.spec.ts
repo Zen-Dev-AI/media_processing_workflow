@@ -19,7 +19,7 @@ function createMockHost(requestId?: string) {
       getRequest: () => ({
         id: requestId,
         method: 'POST',
-        url: '/todos',
+        url: '/uploads',
       }),
       getResponse: () => ({
         status,

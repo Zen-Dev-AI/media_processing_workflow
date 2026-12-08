@@ -183,7 +183,7 @@ Defined in `turbo.json`:
 
 ## Contract-First Validation Flow
 
-1. **Define once** in `@repo/contracts` (e.g. `packages/contracts/src/todos.ts`).
+1. **Define once** in `@repo/contracts` (e.g. `packages/contracts/src/jobs.ts`).
 2. **Backend validation & serialization (`@repo/api`)**:
    - Wrap schemas using `createZodDto()` from `nestjs-zod`.
    - `ZodValidationPipe` and `ZodSerializerInterceptor` are registered globally in `AppModule`.

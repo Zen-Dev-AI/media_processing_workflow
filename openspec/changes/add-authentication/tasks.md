@@ -9,8 +9,8 @@ The order follows the vertical slice (contracts, db, api, web, e2e), after a spi
 
 ## 2. Remove todos
 
-- [ ] 2.1 Remove the todos feature from code: `apps/api/src/todos/` and its module import, `packages/contracts/src/todos.ts` and its exports, `apps/web/src/api/todos.ts`, `apps/web/src/pages/todos/`, the Todos links in `app-layout.tsx` and the home page, and `apps/e2e/tests/todos.spec.ts`. Fix tests that referenced todos (for example the exceptions filter spec). Verify `grep -ri todo apps packages --include=*.ts --include=*.tsx` (excluding `dist`, generated route tree and migrations) finds nothing, and `pnpm turbo build typecheck test` pass
-- [ ] 2.2 Rewrite `docs/adding-a-feature.md` around the jobs feature instead of todos, and remove todos from `README.md`, `AGENTS.md`, `docs/README.md`, `docs/architecture.md`, `docs/running-locally.md` and `docs/testing.md`; verify a search of `docs/`, `README.md` and `AGENTS.md` finds no todos references and every file path the guide names exists
+- [x] 2.1 Remove the todos feature from code: `apps/api/src/todos/` and its module import, `packages/contracts/src/todos.ts` and its exports, `apps/web/src/api/todos.ts`, `apps/web/src/pages/todos/`, the Todos links in `app-layout.tsx` and the home page, and `apps/e2e/tests/todos.spec.ts`. Fix tests that referenced todos (for example the exceptions filter spec). Verify `grep -ri todo apps packages --include=*.ts --include=*.tsx` (excluding `dist`, generated route tree and migrations) finds nothing, and `pnpm turbo build typecheck test` pass
+- [x] 2.2 Rewrite `docs/adding-a-feature.md` around the jobs feature instead of todos, and remove todos from `README.md`, `AGENTS.md`, `docs/README.md`, `docs/architecture.md`, `docs/running-locally.md` and `docs/testing.md`; verify a search of `docs/`, `README.md` and `AGENTS.md` finds no todos references and every file path the guide names exists
 
 ## 3. Contracts
 
