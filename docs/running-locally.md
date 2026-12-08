@@ -45,6 +45,28 @@ Copy-Item apps/worker/.env.example apps/worker/.env
 
 Then deploy the AWS dev stage (see [AWS Dev Stage](#aws-dev-stage-s3-and-sqs)): `pnpm infra:deploy dev` fills in the AWS keys in `apps/api/.env` and `apps/worker/.env`.
 
+### Auth settings (`apps/api/.env`)
+
+The API refuses to start without `JWT_SECRET`, the key that signs access tokens. Generate one (32 random bytes) and paste it into `apps/api/.env`:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+```
+
+The other auth settings have working defaults:
+
+| Setting             | Default     | Meaning                                                                                                      |
+| ------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
+| `JWT_SECRET`        | (required)  | HS256 signing key, at least 32 bytes. Changing it signs everyone out within 15 minutes.                      |
+| `JWT_ISSUER`        | `media-api` | `iss` claim of access tokens.                                                                                |
+| `JWT_AUDIENCE`      | `media-web` | `aud` claim of access tokens.                                                                                |
+| `ACCESS_TOKEN_TTL`  | `15m`       | Access token lifetime (`900s`, `15m`, `1h`, ...).                                                            |
+| `REFRESH_TOKEN_TTL` | `7d`        | How long a sign-in lasts, however often it refreshes; also the refresh cookie's `Max-Age`.                   |
+| `COOKIE_SECURE`     | `true`      | Marks the refresh cookie `Secure`. Browsers accept that on `http://localhost`; see below.                    |
+| `THROTTLE_LIMIT`    | `600`       | Requests per minute per IP across the API. Sign-in and sign-up have their own limit: 5 per email per 15 min. |
+
+`COOKIE_SECURE=false` is only for opening the web app over plain HTTP on a host other than `localhost` (another machine on your network, say): browsers drop `Secure` cookies there, so you would be signed out on every reload. With it off, the cookie is named `media-refresh` instead of `__Secure-media-refresh` (browsers refuse the `__Secure-` prefix without `Secure`). Leave it on otherwise.
+
 > **Upgrading from the LocalStack setup?** Delete `LOCALSTACK_AUTH_TOKEN` and `LOCALSTACK_PORT` from the root `.env`, and `AWS_ENDPOINT_URL`, `S3_FORCE_PATH_STYLE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the app `.env` files. The apps ignore them (their env schemas no longer declare them), but anything that loads the files directly, such as `node --env-file=.env`, would hand those dummy credentials to the AWS SDK.
 
 ### Default Local Ports & URLs
@@ -278,7 +300,35 @@ pnpm --filter @repo/web start
    curl http://localhost:3001/health
    # Expected: {"status":"ok"}
    ```
-2. **Upload walkthrough in the browser** (needs the `dev` stage deployed and the worker running):
+2. **Sign up and call a protected route** (any email; signing up again with the same email answers `409`, so sign in with `POST /auth/token` and the same body instead):
+
+   **macOS / Linux:**
+
+   ```bash
+   TOKEN=$(curl -s -X POST http://localhost:3001/auth/sign-up \
+     -H 'content-type: application/json' \
+     -d '{"email":"ada@example.com","password":"correct horse battery"}' \
+     | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken')
+   curl http://localhost:3001/auth/me -H "authorization: Bearer $TOKEN"
+   # Expected: {"id":"<uuid>","email":"ada@example.com"}
+   curl http://localhost:3001/jobs -H "authorization: Bearer $TOKEN"
+   # Expected: {"jobs":[...]}
+   curl -i http://localhost:3001/jobs
+   # Expected: HTTP/1.1 401 Unauthorized
+   ```
+
+   **Windows (PowerShell):**
+
+   ```powershell
+   $res = Invoke-RestMethod -Method Post http://localhost:3001/auth/sign-up -ContentType 'application/json' -Body '{"email":"ada@example.com","password":"correct horse battery"}'
+   $auth = @{ Authorization = "Bearer $($res.accessToken)" }
+   Invoke-RestMethod http://localhost:3001/auth/me -Headers $auth
+   Invoke-RestMethod http://localhost:3001/jobs -Headers $auth
+   ```
+
+   The access token expires after 15 minutes; sign in again for a new one.
+
+3. **Upload walkthrough in the browser** (needs the `dev` stage deployed and the worker running):
    - Open `http://localhost:3000/jobs`.
    - Upload `test-fixtures/media/clip.mp4`. The job appears as `queued`, then reaches `succeeded` with its duration, resolution and codecs, without a reload.
    - Reload the page to confirm the job is kept in PostgreSQL.
@@ -312,6 +362,11 @@ pnpm test:e2e
 | `cdk deploy` fails with `SSM parameter /cdk-bootstrap/... not found` or `Has the environment been bootstrapped?`                    | Bootstrap the account once (see [Bootstrap the account](#bootstrap-the-account-once-per-account-and-region)).                                                                                                                 |
 | Worker exits with `ffprobe not found`                                                                                               | Install FFmpeg (see Prerequisites) and open a new terminal, or set `FFPROBE_PATH` in `apps/worker/.env` to the full path of `ffprobe`.                                                                                        |
 | Temporal logs `unable to open database file (14)`                                                                                   | The Temporal data volume is not writable by the container's non-root `temporal` user. Keep the volume mounted at `/home/temporal` (as in `docker-compose.yml`), then recreate it with the "Wipe Temporal history only" steps. |
+| API exits with an env validation error for `JWT_SECRET`                                                                             | `JWT_SECRET` is missing or shorter than 32 bytes. Generate one (see [Auth settings](#auth-settings-appsapienv)) and put it in `apps/api/.env`.                                                                                |
+| `401 Unauthorized` from `/jobs`, `/uploads` or `/auth/me`                                                                           | No `Authorization: Bearer <token>` header, or the token expired (15 minutes), was signed with an older `JWT_SECRET`, or belongs to a user that no longer exists (for example after a database reset). Sign in again.          |
+| `401` from `POST /auth/token/refresh`                                                                                               | No refresh cookie (the browser drops `Secure` cookies on plain-HTTP hosts other than `localhost`: see `COOKIE_SECURE`), the sign-in is older than 7 days, or a used refresh token was replayed and the sign-in was revoked.   |
+| `403 Forbidden` on a `POST`                                                                                                         | The request came from a browser page on an origin other than `CORS_ORIGIN`. Open the web app at exactly `http://localhost:3000`, or update `CORS_ORIGIN` in `apps/api/.env` if you changed the web port.                      |
+| `429 Too Many Requests`                                                                                                             | Five sign-in or sign-up attempts for one email within 15 minutes, or more than `THROTTLE_LIMIT` requests per minute. Wait, or restart the API (the counters are in memory).                                                   |
 | `relation "jobs" does not exist`                                                                                                    | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                   |
 | Port `3000`, `3001`, or `5433` already in use                                                                                       | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`).                                                                   |
 | TypeScript complains about missing exports from `@repo/contracts` or `@repo/db`                                                     | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                              |

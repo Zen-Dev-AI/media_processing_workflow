@@ -7,7 +7,7 @@ All workspaces use ESM (`"type": "module"`) and link internal packages via pnpm'
 ```text
 .
 ├── apps/
-│   ├── api/                 # @repo/api — NestJS 12 REST API (plain tsc 7 build + Vitest 4)
+│   ├── api/                 # @repo/api — NestJS 12 REST API with JWT auth (plain tsc 7 build + Vitest 4)
 │   ├── web/                 # @repo/web — TanStack Start SPA (Vite 8, React 19, Tailwind v4, Devtools, Query, Form)
 │   ├── worker/              # @repo/worker — NestJS 12 app context hosting the Temporal worker (no HTTP)
 │   └── e2e/                 # @repo/e2e — Playwright E2E & contract tests
@@ -45,6 +45,37 @@ flowchart TD
 4. **Explicit `.js` extensions on relative imports** are required in all `NodeNext` workspaces (`packages/contracts`, `packages/db`, `apps/api`, `apps/worker`, `apps/e2e`).
 5. **Temporal workflow code (`apps/worker/src/workflows/`) imports only `@temporalio/workflow` and type-only imports.** See below.
 6. **External services sit behind interfaces** bound to a DI token (storage, upload events, media probing). Services and activities depend on the interface, never on the AWS SDK or a CLI directly. See [Media ingestion](#media-ingestion-event-driven).
+
+## Authentication
+
+Every API route requires a signed-in user unless it is marked `@Public()`. Sign-up is open; there are no roles yet, so every signed-in user sees every job. The decisions behind this are in `openspec/changes/add-authentication/design.md` (archived under `openspec/changes/archive/` once the change is done).
+
+```text
+ web app (:3000)                                   api (:3001)
+ ---------------                                   -----------
+ POST /auth/sign-up | /auth/token  {email, pw} --> 201/200 {accessToken, expiresIn, user}
+                                                   + Set-Cookie: __Secure-media-refresh (HttpOnly,
+                                                     Secure, SameSite=Strict, Path=/auth/token, 7 days)
+ keeps accessToken in memory only
+
+ GET /jobs, POST /uploads, GET /auth/me
+   Authorization: Bearer <accessToken>     ----->  global guard: valid JWT + user exists, else 401
+
+ on 401 (token expired, every 15 min):
+ POST /auth/token/refresh  (cookie)        ----->  200 new accessToken + rotated cookie
+                                                   (a reused cookie revokes the whole sign-in: 401)
+ sign out:
+ POST /auth/token/revoke   (cookie)        ----->  204, sign-in revoked, cookie cleared
+```
+
+- **Module:** `apps/api/src/auth/` wraps the first-party `@nestjs/authentication` package. `AuthModule` configures it from env (`JWT_*`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`); the package registers a global guard. `JwtAuthProvider` checks the bearer token and loads the user, `AuthController` serves the `/auth/*` routes, and `RefreshCookie` sets, reads and clears the cookie.
+- **Tokens:** access tokens are HS256 JWTs signed with `JWT_SECRET` (15 minutes, issuer `media-api`, audience `media-web`). Refresh tokens are opaque, single-use and rotate on every refresh; a sign-in lasts at most `REFRESH_TOKEN_TTL` (7 days) however often it refreshes. The refresh token never appears in a response body, and only the `/auth/token/*` routes receive or read the cookie.
+- **Public routes:** `GET /health`, `GET /health/ready`, `POST /auth/sign-up`, `POST /auth/token`, `POST /auth/token/refresh`, `POST /auth/token/revoke`.
+- **Browser protections** (`apps/api/src/http-security.ts`, used by `main.ts`): a browser `POST`/`PUT`/`PATCH`/`DELETE` from any origin other than `CORS_ORIGIN` gets `403` (`app.enableCsrfProtection`); requests without `Origin` (curl, scripts) pass.
+- **Rate limits** (`apps/api/src/throttling/`): 5 sign-in or sign-up requests per 15 minutes per email and IP, and `THROTTLE_LIMIT` requests per minute per IP on every route; both answer `429`. Counters live in the API's memory.
+- **Tables** (`packages/db/src/schema.ts`):
+  - `users`: `id` (uuid), `email` (stored trimmed, NFC-normalized and lower-cased; unique), `password_hash` (scrypt, via the package's `PasswordHasher`), `created_at`. Only the sign-in lookup reads the hash.
+  - `refresh_tokens`: one row per issued token, keyed by the token's SHA-256 (never the token). `family_id` groups the tokens of one sign-in; `used_at`, `revoked` and `family_expires_at` decide whether it can be spent. `user_id` references `users` with cascade delete. `DrizzleRefreshTokenStore` spends and revokes with single conditional `UPDATE`s, so two simultaneous refreshes cannot both win.
 
 ## Media Ingestion (Event-Driven)
 
