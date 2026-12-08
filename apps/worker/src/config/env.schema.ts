@@ -30,6 +30,8 @@ export const EnvSchema = z.object({
   MEDIA_BUCKET: z.string().min(1),
   /** ffprobe binary: a name on PATH or a full path. */
   FFPROBE_PATH: z.string().min(1).default('ffprobe'),
+  /** ffmpeg binary: a name on PATH or a full path. */
+  FFMPEG_PATH: z.string().min(1).default('ffmpeg'),
 });
 
 export type EnvConfig = z.infer<typeof EnvSchema>;

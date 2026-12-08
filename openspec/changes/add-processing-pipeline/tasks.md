@@ -75,7 +75,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - `succeeded` clears the error;
   - no write changes a final step or a step of a final job.
 
-- [ ] 5.2 Add `MEDIA_TRANSCODER`/`MediaTranscoder` and `FfmpegMediaTranscoder` (D5): thumbnail, preview (video and audio-only) and HLS rendition commands, `-progress` parsing into a percentage, `Transcoding failed` and `Could not create the thumbnail` messages, and the non-retryable error for a missing binary; add `FFMPEG_PATH` to the worker env schema and `.env.example`. Verify the tests run the real ffmpeg on `test-fixtures/media` served over local HTTP, and check with ffprobe that:
+- [x] 5.2 Add `MEDIA_TRANSCODER`/`MediaTranscoder` and `FfmpegMediaTranscoder` (D5): thumbnail, preview (video and audio-only) and HLS rendition commands, `-progress` parsing into a percentage, `Transcoding failed` and `Could not create the thumbnail` messages, and the non-retryable error for a missing binary; add `FFMPEG_PATH` to the worker env schema and `.env.example`. Verify the tests run the real ffmpeg on `test-fixtures/media` served over local HTTP, and check with ffprobe that:
   - `clip.mp4` gives a 320x240 JPEG thumbnail;
   - its preview is H.264/AAC 320x240 MP4;
   - `tone.m4a` gives an AAC-only MP4;

@@ -9,6 +9,7 @@ import { ProbeModule } from './probe/probe.module.js';
 import { StepRecorder } from './steps/step-recorder.js';
 import { StorageModule } from './storage/storage.module.js';
 import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
+import { TranscodeModule } from './transcode/transcode.module.js';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
     DatabaseModule,
     StorageModule,
     ProbeModule,
+    TranscodeModule,
   ],
   providers: [
     JobStatusActivities,
