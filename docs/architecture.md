@@ -215,6 +215,7 @@ An upload event that fails on every attempt (10 receives) is moved by SQS to the
 - **SQS's own redrive.** A message move task moves every message back, at SQS's pace, and reports its progress; the API only starts it and reads its status. Both queues are named explicitly: without a destination, SQS returns messages to the queue they came from and fails for messages put on the DLQ directly. Queue ARNs are derived from the queue URLs.
 - **Idempotent consumer.** Redriven events reach the normal consumer, which creates at most one job per upload, so a redrive after an outage creates the missing jobs and changes nothing else.
 - **Approximate counts.** SQS's message count lags a few seconds behind new arrivals, so a just-set-aside event may be missing from the listing for a moment.
+- **A move can miss a new event.** SQS decides what a move covers from that count when the move starts, so a move started seconds after an event arrived can complete with 0 moved. The page shows "Moving events back" for up to a minute after starting a move, then the latest move's result, and offers the action again while events remain.
 
 ### Reconciler
 

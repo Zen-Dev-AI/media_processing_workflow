@@ -213,7 +213,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify the tests pass.
 
-- [ ] 8.4 Update `docs/testing.md`:
+- [x] 8.4 Update `docs/testing.md`:
   - FFmpeg for the e2e worker;
   - the transcode queue and reconcile interval used by the suite;
   - what the processing and set-aside event tests cover;
