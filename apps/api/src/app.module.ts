@@ -10,6 +10,7 @@ import { type EnvConfig, validateEnv } from './config/env.schema.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IngestionModule } from './ingestion/ingestion.module.js';
+import { JobEventsModule } from './job-events/job-events.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { SetAsideEventsModule } from './set-aside-events/set-aside-events.module.js';
 import { ThrottlingModule } from './throttling/throttling.module.js';
@@ -67,6 +68,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
     HealthModule,
     IngestionModule,
     JobsModule,
+    JobEventsModule,
     UploadsModule,
     SetAsideEventsModule,
   ],
