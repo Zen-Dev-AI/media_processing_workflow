@@ -308,7 +308,7 @@ Route `pages/_signed-in/jobs/$jobId/index.tsx`, with page-only code in its `comp
 
 **The reconciler covers what remains:** runs terminated, reset or timed out from outside.
 
-- **Schedule:** the worker creates (or updates) a Temporal Schedule, `reconcile-jobs`, at startup:
+- **Schedule:** the worker creates (or updates) a Temporal Schedule, `reconcile-jobs-<task queue>`, at startup (one per task queue: the e2e suite's worker shares the Temporal server with dev's, and a shared id would let one take over the other's Schedule):
   - every `RECONCILE_INTERVAL` (default `2m`; a number and `s`, `m` or `h`);
   - overlap policy `SKIP`;
   - if it already exists (`ScheduleAlreadyRunning`), its spec, action and policies are updated and its paused state is kept;

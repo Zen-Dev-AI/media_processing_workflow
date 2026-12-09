@@ -17,7 +17,7 @@ export interface ReconcileJobsResult {
 }
 
 /**
- * Started by the `reconcile-jobs` Schedule (add-processing-pipeline design
+ * Started by the `reconcile-jobs-<task queue>` Schedule (add-processing-pipeline design
  * D10): finds jobs not updated for a while and writes the outcome of any
  * whose run has ended. One job at a time, so a long list never floods
  * Temporal or Postgres; one failing job does not stop the others.

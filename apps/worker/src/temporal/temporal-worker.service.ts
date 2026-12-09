@@ -26,7 +26,10 @@ import { JobStatusActivities } from '../activities/job-status.activities.js';
 import { MediaActivities } from '../activities/media.activities.js';
 import { OutputActivities } from '../activities/output.activities.js';
 import type { EnvConfig } from '../config/env.schema.js';
-import { upsertReconcileSchedule } from '../reconcile/reconcile-schedule.js';
+import {
+  reconcileScheduleId,
+  upsertReconcileSchedule,
+} from '../reconcile/reconcile-schedule.js';
 import { ReconcileActivities } from '../reconcile/reconcile.activities.js';
 import { TEMPORAL_CLIENT } from './temporal-client.module.js';
 
@@ -111,7 +114,9 @@ export class TemporalWorkerService
       taskQueue,
       interval,
     });
-    this.logger.log(`Schedule reconcile-jobs ${schedule}: every ${interval}`);
+    this.logger.log(
+      `Schedule ${reconcileScheduleId(taskQueue)} ${schedule}: every ${interval}`,
+    );
     this.logger.log(
       `Polling task queues "${taskQueue}" and "${transcodeQueue}" (${concurrency} transcodes at once) in namespace "${namespace}" on ${address}`,
     );

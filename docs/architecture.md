@@ -218,7 +218,7 @@ An upload event that fails on every attempt (10 receives) is moved by SQS to the
 
 ### Reconciler
 
-Status writes retry until they succeed, so a database outage only delays them. What is left is a run that ended from outside: terminated, reset or timed out in the Temporal UI. A Temporal Schedule, `reconcile-jobs`, starts the `reconcileJobs` workflow every `RECONCILE_INTERVAL` (default `2m`). It lists open jobs (`queued`, `running`, `awaiting_review`) untouched for 2 minutes and describes each one's run:
+Status writes retry until they succeed, so a database outage only delays them. What is left is a run that ended from outside: terminated, reset or timed out in the Temporal UI. A Temporal Schedule, `reconcile-jobs-<task queue>` (one per task queue, so the e2e suite's worker never takes over dev's), starts the `reconcileJobs` workflow every `RECONCILE_INTERVAL` (default `2m`). It lists open jobs (`queued`, `running`, `awaiting_review`) untouched for 2 minutes and describes each one's run:
 
 | Run status                             | Job becomes                                           |
 | -------------------------------------- | ----------------------------------------------------- |
@@ -231,7 +231,7 @@ Its `running` steps then fail with the same message, and its `pending` steps are
 
 ## Temporal Worker (`apps/worker`)
 
-The worker is a NestJS application context (DI, config, pino logging, no HTTP server). `TemporalWorkerService` connects to Temporal on bootstrap, runs one Temporal worker per task queue (see Two task queues), creates or updates the `reconcile-jobs` Schedule, and stops the workers when Nest shuts down (Nest owns signal handling; the Temporal SDK's own signal handlers are disabled). A separate Temporal client (`TemporalClientModule`) serves the Schedule and the reconciler.
+The worker is a NestJS application context (DI, config, pino logging, no HTTP server). `TemporalWorkerService` connects to Temporal on bootstrap, runs one Temporal worker per task queue (see Two task queues), creates or updates its `reconcile-jobs-<task queue>` Schedule, and stops the workers when Nest shuts down (Nest owns signal handling; the Temporal SDK's own signal handlers are disabled). A separate Temporal client (`TemporalClientModule`) serves the Schedule and the reconciler.
 
 - **Startup:** `FfprobeMediaProbe` and `FfmpegMediaTranscoder` run `ffprobe -version` and `ffmpeg -version` on bootstrap, before the workers start polling. If either is missing, the worker exits with `ffprobe not found at "<path>": install FFmpeg or set FFPROBE_PATH` (or the `ffmpeg` / `FFMPEG_PATH` equivalent).
 - **Shutdown:** the Temporal worker drains in `onModuleDestroy`; the Temporal, Postgres and S3 connections close in `onApplicationShutdown`. In-flight activities therefore finish with their connections open (same rule as the API, see Shutdown order above).

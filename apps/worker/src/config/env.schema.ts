@@ -17,7 +17,7 @@ export const EnvSchema = z.object({
    */
   TRANSCODE_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
   /**
-   * How often the `reconcile-jobs` Schedule runs: a number and a unit
+   * How often the `reconcile-jobs-<task queue>` Schedule runs: a number and a unit
    * (`s`, `m` or `h`), e.g. `2m` (add-processing-pipeline D10).
    */
   RECONCILE_INTERVAL: z

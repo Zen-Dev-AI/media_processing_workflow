@@ -1,7 +1,7 @@
 import { ScheduleAlreadyRunning, type Client } from '@temporalio/client';
 import { vi } from 'vitest';
 import {
-  RECONCILE_SCHEDULE_ID,
+  reconcileScheduleId,
   upsertReconcileSchedule,
 } from './reconcile-schedule.js';
 
@@ -29,11 +29,12 @@ describe('upsertReconcileSchedule', () => {
     expect(await upsertReconcileSchedule(client, options)).toBe('created');
 
     expect(create).toHaveBeenCalledWith({
-      scheduleId: RECONCILE_SCHEDULE_ID,
+      scheduleId: 'reconcile-jobs-media-processing',
       spec: { intervals: [{ every: '2m' }] },
       action: expect.objectContaining({
         type: 'startWorkflow',
         workflowType: 'reconcileJobs',
+        workflowId: 'reconcile-jobs-media-processing',
         taskQueue: 'media-processing',
       }),
       policies: { overlap: 'SKIP' },
@@ -42,7 +43,10 @@ describe('upsertReconcileSchedule', () => {
 
   it('updates an existing schedule, keeping its paused state', async () => {
     const { client, update } = fakeClient(async () => {
-      throw new ScheduleAlreadyRunning('exists', RECONCILE_SCHEDULE_ID);
+      throw new ScheduleAlreadyRunning(
+        'exists',
+        reconcileScheduleId('media-processing'),
+      );
     });
 
     expect(
@@ -66,6 +70,15 @@ describe('upsertReconcileSchedule', () => {
 
     await expect(upsertReconcileSchedule(client, options)).rejects.toThrow(
       'Temporal is down',
+    );
+  });
+
+  it('names the schedule after its task queue, so queues do not share one', () => {
+    expect(reconcileScheduleId('media-processing')).toBe(
+      'reconcile-jobs-media-processing',
+    );
+    expect(reconcileScheduleId('media-processing-e2e')).not.toBe(
+      reconcileScheduleId('media-processing'),
     );
   });
 });

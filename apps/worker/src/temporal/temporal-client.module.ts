@@ -8,7 +8,7 @@ export const TEMPORAL_CLIENT = Symbol('TEMPORAL_CLIENT');
 /**
  * A Temporal client next to the worker's own connection
  * (add-processing-pipeline design D10): the reconciler describes runs with
- * it, and the worker creates the `reconcile-jobs` Schedule with it.
+ * it, and the worker creates the `reconcile-jobs-<task queue>` Schedule with it.
  */
 @Module({
   providers: [
