@@ -147,7 +147,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 7. Web
 
-- [ ] 7.1 Add the API calls and query options in `src/api/jobs.ts` and `src/api/ingestion.ts`:
+- [x] 7.1 Add the API calls and query options in `src/api/jobs.ts` and `src/api/ingestion.ts`:
   - `getJob` parsed with `JobDetailResponseSchema`, polling every 2 s until final, with 404 mapped to "not found";
   - the set-aside event list and redrive.
 

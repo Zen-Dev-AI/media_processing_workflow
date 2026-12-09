@@ -1,16 +1,27 @@
-import { type Job, JobListResponseSchema } from '@repo/contracts/jobs';
+import {
+  isFinalJobStatus,
+  type Job,
+  type JobDetail,
+  JobDetailResponseSchema,
+  JobListResponseSchema,
+  type JobStatus,
+  type ReviewRequest,
+} from '@repo/contracts/jobs';
 import { queryOptions } from '@tanstack/react-query';
+import { HTTPError } from 'ky';
 import { api } from './client';
 
-// The UI lists jobs but never changes them. Jobs are created by finished
-// uploads (see uploads.ts). Responses are parsed against @repo/contracts.
+// Jobs are created by finished uploads (see uploads.ts); the only change the
+// UI makes to a job is its review. Responses are parsed against
+// @repo/contracts.
 
-/** How often the jobs list refreshes (design D11). */
+/** How often the jobs list and a job page refresh (design D9, D11). */
 export const JOBS_REFETCH_INTERVAL_MS = 2000;
 
 export const jobKeys = {
   all: ['jobs'] as const,
   list: () => [...jobKeys.all, 'list'] as const,
+  detail: (id: string) => [...jobKeys.all, 'detail', id] as const,
 };
 
 export async function listJobs(): Promise<Job[]> {
@@ -27,3 +38,58 @@ export const jobsQueryOptions = () =>
     queryFn: listJobs,
     refetchInterval: JOBS_REFETCH_INTERVAL_MS,
   });
+
+/** Thrown by `getJob` when the API answers 404. */
+export class JobNotFoundError extends Error {
+  override readonly name = 'JobNotFoundError';
+  constructor() {
+    super('Job not found');
+  }
+}
+
+export async function getJob(id: string): Promise<JobDetail> {
+  try {
+    const data = await api.get(`jobs/${encodeURIComponent(id)}`).json();
+    return JobDetailResponseSchema.parse(data).job;
+  } catch (err) {
+    if (err instanceof HTTPError && err.response.status === 404) {
+      throw new JobNotFoundError();
+    }
+    throw err;
+  }
+}
+
+/**
+ * How often a job page refetches: every 2 s until the job is final.
+ * `awaiting_review` is not final, so a decision made elsewhere shows up.
+ * Before the first answer (`undefined`) it polls too.
+ */
+export function jobDetailRefetchInterval(
+  status: JobStatus | undefined,
+): number | false {
+  return status && isFinalJobStatus(status) ? false : JOBS_REFETCH_INTERVAL_MS;
+}
+
+export const jobDetailQueryOptions = (id: string) =>
+  queryOptions({
+    queryKey: jobKeys.detail(id),
+    queryFn: () => getJob(id),
+    refetchInterval: (query) =>
+      query.state.error instanceof JobNotFoundError
+        ? false
+        : jobDetailRefetchInterval(query.state.data?.status),
+    // An unknown job stays unknown: no retries.
+    retry: (failureCount, error) =>
+      !(error instanceof JobNotFoundError) && failureCount < 3,
+  });
+
+/** `POST /jobs/:id/review`: answers with the job as it now is. */
+export async function reviewJob(
+  id: string,
+  review: ReviewRequest,
+): Promise<JobDetail> {
+  const data = await api
+    .post(`jobs/${encodeURIComponent(id)}/review`, { json: review })
+    .json();
+  return JobDetailResponseSchema.parse(data).job;
+}
