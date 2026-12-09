@@ -34,7 +34,7 @@
 ## 5. Verification
 
 - [x] 5.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`; verify all pass.
-- [ ] 5.2 With `docker compose up -d --wait` and the `e2e` stage deployed, run `pnpm test:e2e`; verify it passes. Run `openspec validate add-live-job-updates --strict`.
+- [x] 5.2 With `docker compose up -d --wait` and the `e2e` stage deployed, run `pnpm test:e2e`; verify it passes. Run `openspec validate add-live-job-updates --strict`.
 
 ## Workflow follow-up
 
