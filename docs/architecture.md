@@ -154,10 +154,10 @@ promote --> probe --+--> thumbnail ---------------------------+
                     +--> hls_1080p -+
 ```
 
-- **Steps that do not apply are skipped.** An audio-only source gets only `preview` (an AAC file). A video skips renditions taller than itself, except 360p, which always runs (`planOutputs` in `workflows/plan.ts`).
+- **Steps that do not apply are skipped.** An audio-only source gets only `preview` (AAC audio in an MP4 file). A video skips renditions taller than itself, except 360p, which always runs (`planOutputs` in `workflows/plan.ts`).
 - **A failed output step does not stop the others.** The job fails only once every output step has ended, with the first failed step's message in step order: `preview: Transcoding failed`. `qc_review` is then skipped.
 - **Step records.** `markRunning` inserts one `job_steps` row per step, all `pending`. Each activity records its own step (`StepRecorder`): `running` with its attempt number, then `succeeded` or the error message of the attempt. Transcodes record progress (0–100) at most every 2 seconds. Every step write is guarded: steps that are final, or whose job is final, never change.
-- **Outputs** land in the media bucket under `jobs/<jobId>/outputs/`: `thumbnail.jpg`, `preview.mp4` (or `preview.m4a`), and `hls/<rendition>/index.m3u8` with its `segment_00000.ts` files, plus `hls/master.m3u8` listing the renditions that were made.
+- **Outputs** land in the media bucket under `jobs/<jobId>/outputs/`: `thumbnail.jpg`, `preview.mp4` (AAC audio only, for an audio source), and `hls/<rendition>/index.m3u8` with its `segment_00000.ts` files, plus `hls/master.m3u8` listing the renditions that were made.
 
 ### Two task queues
 

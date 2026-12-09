@@ -239,7 +239,7 @@ aws s3 ls s3://<MediaBucketName>/jobs/<jobId>/outputs/ --recursive
 aws sqs get-queue-attributes --queue-url <IngestDlqUrl> --attribute-names ApproximateNumberOfMessages
 ```
 
-A video job's outputs look like this (an audio-only job has only `preview.m4a`; a 320x240 video gets only the 360p rendition):
+A video job's outputs look like this (an audio-only job has only `preview.mp4`, holding AAC audio; a 320x240 video gets only the 360p rendition):
 
 ```text
 jobs/<jobId>/source
