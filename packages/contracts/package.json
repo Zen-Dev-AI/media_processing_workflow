@@ -31,6 +31,10 @@
     "./processing": {
       "types": "./dist/processing.d.ts",
       "import": "./dist/processing.js"
+    },
+    "./job-events": {
+      "types": "./dist/job-events.d.ts",
+      "import": "./dist/job-events.js"
     }
   },
   "scripts": {

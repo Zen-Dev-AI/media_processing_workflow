@@ -4,3 +4,4 @@ export * from './jobs.js';
 export * from './uploads.js';
 export * from './steps.js';
 export * from './processing.js';
+export * from './job-events.js';
