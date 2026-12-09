@@ -125,7 +125,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Then, against dev, terminate a running job's run in the Temporal UI and confirm the job ends `failed` within one interval.
 
-- [ ] 5.8 Update `docs/architecture.md` (the step graph, the two task queues, step records, the reconciler) and `docs/running-locally.md` (FFmpeg now required for the worker, the new worker settings, where outputs land in the bucket, the Schedule in the Temporal UI). Verify every command and path in the changed sections works as written.
+- [x] 5.8 Update `docs/architecture.md` (the step graph, the two task queues, step records, the reconciler) and `docs/running-locally.md` (FFmpeg now required for the worker, the new worker settings, where outputs land in the bucket, the Schedule in the Temporal UI). Verify every command and path in the changed sections works as written.
 
 ## 6. API
 

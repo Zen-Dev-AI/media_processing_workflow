@@ -7,13 +7,13 @@ This guide covers everything needed to run, inspect, reset, and troubleshoot the
 - **Node.js `>= 22.0.0`** — check with `node -v`
 - **pnpm `10.x`** — check with `pnpm -v` (or enable via `corepack enable`)
 - **Docker** with Docker Compose v2 — check with `docker compose version`
-- **FFmpeg** (the worker runs `ffprobe`) — check with `ffprobe -version`. Install it with one of:
+- **FFmpeg** (the worker runs `ffprobe` and `ffmpeg`) — check with `ffprobe -version` and `ffmpeg -version`. Install it with one of:
   ```bash
   winget install Gyan.FFmpeg   # Windows (open a new terminal afterwards)
   brew install ffmpeg          # macOS
   sudo apt install ffmpeg      # Debian / Ubuntu
   ```
-  The worker refuses to start without it. If `ffprobe` is not on your `PATH`, set `FFPROBE_PATH` in `apps/worker/.env` to its full path.
+  The worker refuses to start without it. If `ffprobe` or `ffmpeg` is not on your `PATH`, set `FFPROBE_PATH` or `FFMPEG_PATH` in `apps/worker/.env` to its full path.
 - **AWS CLI v2** — check with `aws --version`.
 - **An AWS account you can sign in to with IAM Identity Center (SSO)**, set up as a profile in `~/.aws/config` (`aws configure sso`). S3 and SQS come from a real AWS stage, not a local emulator; see [AWS Dev Stage](#aws-dev-stage-s3-and-sqs) for the one-time setup.
 
@@ -68,6 +68,20 @@ The other auth settings have working defaults:
 `COOKIE_SECURE=false` is only for opening the web app over plain HTTP on a host other than `localhost` (another machine on your network, say): browsers drop `Secure` cookies there, so you would be signed out on every reload. With it off, the cookie is named `media-refresh` instead of `__Secure-media-refresh` (browsers refuse the `__Secure-` prefix without `Secure`). Leave it on otherwise.
 
 > **Upgrading from the LocalStack setup?** Delete `LOCALSTACK_AUTH_TOKEN` and `LOCALSTACK_PORT` from the root `.env`, and `AWS_ENDPOINT_URL`, `S3_FORCE_PATH_STYLE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the app `.env` files. The apps ignore them (their env schemas no longer declare them), but anything that loads the files directly, such as `node --env-file=.env`, would hand those dummy credentials to the AWS SDK.
+
+### Worker settings (`apps/worker/.env`)
+
+Beyond the AWS keys that `pnpm infra:env dev` writes, the worker's settings have working defaults:
+
+| Setting                 | Default            | Meaning                                                                                      |
+| ----------------------- | ------------------ | -------------------------------------------------------------------------------------------- |
+| `TEMPORAL_TASK_QUEUE`   | `media-processing` | Main task queue. Transcodes run on the same name with `-transcode` appended.                 |
+| `TRANSCODE_CONCURRENCY` | `2`                | Transcodes (preview, HLS renditions) running at once. Raise it on a machine with more cores. |
+| `RECONCILE_INTERVAL`    | `2m`               | How often the `reconcile-jobs` Schedule checks for jobs whose run ended (`30s`, `2m`, `1h`). |
+| `FFPROBE_PATH`          | `ffprobe`          | ffprobe binary: a name on `PATH` or a full path.                                             |
+| `FFMPEG_PATH`           | `ffmpeg`           | ffmpeg binary: a name on `PATH` or a full path.                                              |
+
+Transcodes write temporary files under your system temp folder (`media-worker/<jobId>/`) and remove them when each attempt ends.
 
 ### Default Local Ports & URLs
 
@@ -146,6 +160,11 @@ The `temporal` service runs `temporal server start-dev` from the official `tempo
   ```bash
   docker compose exec temporal temporal workflow list
   ```
+- **The reconcile Schedule:** the worker creates `reconcile-jobs` on startup. See it under **Schedules** in the Web UI, or:
+  ```bash
+  docker compose exec temporal temporal schedule describe -s reconcile-jobs
+  ```
+  Each run is a `reconcileJobs` workflow whose result counts the jobs it checked and reconciled.
 - **View Temporal logs:**
   ```bash
   docker compose logs -f temporal
@@ -216,7 +235,19 @@ Bucket and queue names are in `infra/cdk-outputs.json` under `MediaIngestion-dev
 ```bash
 aws s3 ls s3://<IngestBucketName>/uploads/ --recursive
 aws s3 ls s3://<MediaBucketName>/jobs/ --recursive
+aws s3 ls s3://<MediaBucketName>/jobs/<jobId>/outputs/ --recursive
 aws sqs get-queue-attributes --queue-url <IngestDlqUrl> --attribute-names ApproximateNumberOfMessages
+```
+
+A video job's outputs look like this (an audio-only job has only `preview.m4a`; a 320x240 video gets only the 360p rendition):
+
+```text
+jobs/<jobId>/source
+jobs/<jobId>/outputs/thumbnail.jpg
+jobs/<jobId>/outputs/preview.mp4
+jobs/<jobId>/outputs/hls/master.m3u8
+jobs/<jobId>/outputs/hls/360p/index.m3u8
+jobs/<jobId>/outputs/hls/360p/segment_00000.ts
 ```
 
 The apps' own calls show in CloudTrail with role session names `media-api` and `media-worker`.
@@ -330,7 +361,12 @@ pnpm --filter @repo/web start
 
 3. **Upload walkthrough in the browser** (needs the `dev` stage deployed and the worker running):
    - Open `http://localhost:3000/jobs`. Signed out, you land on the sign-in page; follow **Sign up**, create an account, and you are taken back to the jobs page with your email in the header.
-   - Upload `test-fixtures/media/clip.mp4`. The job appears as `queued`, then reaches `succeeded` with its duration, resolution and codecs, without a reload.
+   - Upload `test-fixtures/media/clip.mp4`. The job appears as `queued`, then `running`, and within a few seconds reaches `awaiting review` with its duration, resolution and codecs, without a reload. Its outputs are in the media bucket (see [Inspect resources](#inspect-resources)), and the run shows in the Temporal UI with `createPreview` and `createHlsRendition` on the `media-processing-transcode` queue.
+   - Approve it. Until the web app's review panel lands, send the decision from the Temporal CLI, with the job id and your user id (`GET /auth/me`):
+     ```bash
+     docker compose exec temporal temporal workflow update execute -w <jobId> --name submitReview --input '{"decision":"approve","note":null,"reviewerId":"<userId>"}'
+     ```
+     The job becomes `succeeded`.
    - Reload the page: you stay signed in (the refresh cookie gets a new access token) and the job is still there (kept in PostgreSQL).
    - **Sign out**, then reload or open `/jobs`: you get the sign-in page.
 
@@ -351,23 +387,24 @@ pnpm test:e2e
 
 ## 6. Troubleshooting
 
-| Symptom                                                                                                                             | Cause & Fix                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ECONNREFUSED 127.0.0.1:5433`                                                                                                       | PostgreSQL container is not running. Run `docker compose up -d` and verify `docker compose ps`.                                                                                                                               |
-| `connect ECONNREFUSED` on port `7233`                                                                                               | The Temporal container is not running or not healthy yet. Run `docker compose up -d --wait` and check `docker compose logs temporal`.                                                                                         |
-| `Token has expired`, `The SSO session associated with this profile has expired`, or `Could not load credentials from any providers` | Your SSO session ended. Run `aws sso login` (with `--profile` if needed) and restart `pnpm dev`. The e2e suite reports this as `Sign in to AWS: aws sso login`.                                                               |
-| API or worker exits with an env validation error for `INGEST_BUCKET`, `INGEST_QUEUE_URL`, `MEDIA_BUCKET` or `AWS_ROLE_ARN`          | The dev stage is not deployed or its outputs were never synced. Run `pnpm infra:deploy dev` (or `pnpm infra:env dev` if it is deployed).                                                                                      |
-| `NoSuchBucket`, `AWS.SimpleQueueService.NonExistentQueue`, or `No outputs for MediaIngestion-dev in infra/cdk-outputs.json`         | The stage was destroyed or never deployed. Run `pnpm infra:deploy <stage>`. The e2e suite reports this as `Deploy the e2e stage: pnpm infra:deploy e2e`.                                                                      |
-| `AccessDenied` from S3 or SQS in the app logs                                                                                       | The app's role does not allow that action, or `AWS_ROLE_ARN` points at another stage's role. Run `pnpm infra:env dev`, then `pnpm infra:check-access dev` to see which actions fail.                                          |
-| Browser upload fails with a CORS error                                                                                              | The web app is not on the stage's allowed origin. Open `http://localhost:3000` exactly (not `127.0.0.1`).                                                                                                                     |
-| `cdk deploy` fails with `SSM parameter /cdk-bootstrap/... not found` or `Has the environment been bootstrapped?`                    | Bootstrap the account once (see [Bootstrap the account](#bootstrap-the-account-once-per-account-and-region)).                                                                                                                 |
-| Worker exits with `ffprobe not found`                                                                                               | Install FFmpeg (see Prerequisites) and open a new terminal, or set `FFPROBE_PATH` in `apps/worker/.env` to the full path of `ffprobe`.                                                                                        |
-| Temporal logs `unable to open database file (14)`                                                                                   | The Temporal data volume is not writable by the container's non-root `temporal` user. Keep the volume mounted at `/home/temporal` (as in `docker-compose.yml`), then recreate it with the "Wipe Temporal history only" steps. |
-| API exits with an env validation error for `JWT_SECRET`                                                                             | `JWT_SECRET` is missing or shorter than 32 bytes. Generate one (see [Auth settings](#auth-settings-appsapienv)) and put it in `apps/api/.env`.                                                                                |
-| `401 Unauthorized` from `/jobs`, `/uploads` or `/auth/me`                                                                           | No `Authorization: Bearer <token>` header, or the token expired (15 minutes), was signed with an older `JWT_SECRET`, or belongs to a user that no longer exists (for example after a database reset). Sign in again.          |
-| `401` from `POST /auth/token/refresh`                                                                                               | No refresh cookie (the browser drops `Secure` cookies on plain-HTTP hosts other than `localhost`: see `COOKIE_SECURE`), the sign-in is older than 7 days, or a used refresh token was replayed and the sign-in was revoked.   |
-| `403 Forbidden` on a `POST`                                                                                                         | The request came from a browser page on an origin other than `CORS_ORIGIN`. Open the web app at exactly `http://localhost:3000`, or update `CORS_ORIGIN` in `apps/api/.env` if you changed the web port.                      |
-| `429 Too Many Requests`                                                                                                             | Five sign-in or sign-up attempts for one email within 15 minutes, or more than `THROTTLE_LIMIT` requests per minute. Wait, or restart the API (the counters are in memory).                                                   |
-| `relation "jobs" does not exist`                                                                                                    | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                   |
-| Port `3000`, `3001`, or `5433` already in use                                                                                       | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`).                                                                   |
-| TypeScript complains about missing exports from `@repo/contracts` or `@repo/db`                                                     | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                              |
+| Symptom                                                                                                                             | Cause & Fix                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ECONNREFUSED 127.0.0.1:5433`                                                                                                       | PostgreSQL container is not running. Run `docker compose up -d` and verify `docker compose ps`.                                                                                                                                                                           |
+| `connect ECONNREFUSED` on port `7233`                                                                                               | The Temporal container is not running or not healthy yet. Run `docker compose up -d --wait` and check `docker compose logs temporal`.                                                                                                                                     |
+| `Token has expired`, `The SSO session associated with this profile has expired`, or `Could not load credentials from any providers` | Your SSO session ended. Run `aws sso login` (with `--profile` if needed) and restart `pnpm dev`. The e2e suite reports this as `Sign in to AWS: aws sso login`.                                                                                                           |
+| API or worker exits with an env validation error for `INGEST_BUCKET`, `INGEST_QUEUE_URL`, `MEDIA_BUCKET` or `AWS_ROLE_ARN`          | The dev stage is not deployed or its outputs were never synced. Run `pnpm infra:deploy dev` (or `pnpm infra:env dev` if it is deployed).                                                                                                                                  |
+| `NoSuchBucket`, `AWS.SimpleQueueService.NonExistentQueue`, or `No outputs for MediaIngestion-dev in infra/cdk-outputs.json`         | The stage was destroyed or never deployed. Run `pnpm infra:deploy <stage>`. The e2e suite reports this as `Deploy the e2e stage: pnpm infra:deploy e2e`.                                                                                                                  |
+| `AccessDenied` from S3 or SQS in the app logs                                                                                       | The app's role does not allow that action, or `AWS_ROLE_ARN` points at another stage's role. Run `pnpm infra:env dev`, then `pnpm infra:check-access dev` to see which actions fail.                                                                                      |
+| Browser upload fails with a CORS error                                                                                              | The web app is not on the stage's allowed origin. Open `http://localhost:3000` exactly (not `127.0.0.1`).                                                                                                                                                                 |
+| `cdk deploy` fails with `SSM parameter /cdk-bootstrap/... not found` or `Has the environment been bootstrapped?`                    | Bootstrap the account once (see [Bootstrap the account](#bootstrap-the-account-once-per-account-and-region)).                                                                                                                                                             |
+| Worker exits with `ffprobe not found` or `ffmpeg not found`                                                                         | Install FFmpeg (see Prerequisites) and open a new terminal, or set `FFPROBE_PATH` / `FFMPEG_PATH` in `apps/worker/.env` to the full path.                                                                                                                                 |
+| A job stays `running` after its run was terminated in the Temporal UI                                                               | Expected for a few minutes: the reconciler picks up jobs untouched for 2 minutes, every `RECONCILE_INTERVAL`. It then shows `failed` with `Processing ended unexpectedly`. If it never does, check the worker is running and the `reconcile-jobs` Schedule is not paused. |
+| Temporal logs `unable to open database file (14)`                                                                                   | The Temporal data volume is not writable by the container's non-root `temporal` user. Keep the volume mounted at `/home/temporal` (as in `docker-compose.yml`), then recreate it with the "Wipe Temporal history only" steps.                                             |
+| API exits with an env validation error for `JWT_SECRET`                                                                             | `JWT_SECRET` is missing or shorter than 32 bytes. Generate one (see [Auth settings](#auth-settings-appsapienv)) and put it in `apps/api/.env`.                                                                                                                            |
+| `401 Unauthorized` from `/jobs`, `/uploads` or `/auth/me`                                                                           | No `Authorization: Bearer <token>` header, or the token expired (15 minutes), was signed with an older `JWT_SECRET`, or belongs to a user that no longer exists (for example after a database reset). Sign in again.                                                      |
+| `401` from `POST /auth/token/refresh`                                                                                               | No refresh cookie (the browser drops `Secure` cookies on plain-HTTP hosts other than `localhost`: see `COOKIE_SECURE`), the sign-in is older than 7 days, or a used refresh token was replayed and the sign-in was revoked.                                               |
+| `403 Forbidden` on a `POST`                                                                                                         | The request came from a browser page on an origin other than `CORS_ORIGIN`. Open the web app at exactly `http://localhost:3000`, or update `CORS_ORIGIN` in `apps/api/.env` if you changed the web port.                                                                  |
+| `429 Too Many Requests`                                                                                                             | Five sign-in or sign-up attempts for one email within 15 minutes, or more than `THROTTLE_LIMIT` requests per minute. Wait, or restart the API (the counters are in memory).                                                                                               |
+| `relation "jobs" does not exist`                                                                                                    | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                                                               |
+| Port `3000`, `3001`, or `5433` already in use                                                                                       | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`).                                                                                                               |
+| TypeScript complains about missing exports from `@repo/contracts` or `@repo/db`                                                     | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                                                                          |
