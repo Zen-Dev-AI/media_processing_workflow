@@ -4,8 +4,9 @@ import type {
 } from '@repo/contracts/uploads';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  MOVE_START_WINDOW_MS,
   redriveSetAsideEvents,
   setAsideEventKeys,
   setAsideEventsQueryOptions,
@@ -26,6 +27,18 @@ function SetAsideEventsPage() {
   const queryClient = useQueryClient();
   const [moveStartedAt, setMoveStartedAt] = useState<number | null>(null);
   const listing = useQuery(setAsideEventsQueryOptions(moveStartedAt));
+  // After the window, forget the start: the page then shows the latest move
+  // as SQS reports it. A move SQS started too soon after an event arrived
+  // can miss it (0 moved); the action is offered again instead of the page
+  // saying "Moving" for good.
+  useEffect(() => {
+    if (moveStartedAt === null) return;
+    const timer = setTimeout(
+      () => setMoveStartedAt(null),
+      moveStartedAt + MOVE_START_WINDOW_MS - Date.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [moveStartedAt]);
   const redrive = useMutation({
     mutationFn: redriveSetAsideEvents,
     onSuccess: async () => {
