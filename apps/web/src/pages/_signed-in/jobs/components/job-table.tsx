@@ -1,4 +1,5 @@
 import type { Job } from '@repo/contracts/jobs';
+import { Link } from '@tanstack/react-router';
 import { Fragment } from 'react';
 import {
   formatBytes,
@@ -8,7 +9,10 @@ import {
 } from '../lib/format';
 import { JobStatusBadge } from './job-status-badge';
 
-/** List of jobs: no controls to retry, cancel or change them. */
+/**
+ * List of jobs: no controls to retry, cancel or change them. The filename
+ * is the row's only link, to the job's page.
+ */
 export function JobTable({ jobs }: { jobs: Job[] }) {
   return (
     <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
@@ -46,9 +50,15 @@ export function JobTable({ jobs }: { jobs: Job[] }) {
                   {job.id.slice(0, 8)}
                 </td>
                 <td className="max-w-56 px-4 py-3">
-                  <div className="truncate" title={job.source.filename}>
+                  <Link
+                    to="/jobs/$jobId"
+                    params={{ jobId: job.id }}
+                    data-testid={`job-link-${job.id}`}
+                    className="block truncate font-medium underline-offset-4 hover:underline"
+                    title={job.source.filename}
+                  >
                     {job.source.filename}
-                  </div>
+                  </Link>
                   <div className="text-xs text-muted-foreground">
                     {formatBytes(job.source.sizeBytes)}
                   </div>

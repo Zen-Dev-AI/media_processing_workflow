@@ -166,7 +166,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 - [x] 7.3 Add the output viewers: the thumbnail image, a `<video>` or `<audio>` preview by content type, and an HLS player component with hls.js. It adds the bearer header only for URLs on the API, refreshes the session before loading, and shows a message where hls.js is unsupported. Verify:
   - a unit test of the header rule: API URL gets the header, S3 URL does not;
   - in the browser against dev, the preview and the HLS stream of `clip.mp4` play, and the network panel shows no `Authorization` header on S3 requests.
-- [ ] 7.4 Link each job's filename in the jobs table to its job page (the only link in the row). Add the set-aside events page `pages/_signed-in/set-aside-events/`:
+- [x] 7.4 Link each job's filename in the jobs table to its job page (the only link in the row). Add the set-aside events page `pages/_signed-in/set-aside-events/`:
   - the count ("about N") and the listed events;
   - one "Move back for handling" action that is hidden when nothing is set aside;
   - the move status, polled every 5 s while running;

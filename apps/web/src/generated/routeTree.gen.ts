@@ -14,6 +14,7 @@ import { Route as homeIndexRouteImport } from './../pages/(home)/index'
 import { Route as SignInIndexRouteImport } from './../pages/sign-in/index'
 import { Route as SignUpIndexRouteImport } from './../pages/sign-up/index'
 import { Route as SignedInJobsIndexRouteImport } from './../pages/_signed-in/jobs/index'
+import { Route as SignedInSetAsideEventsIndexRouteImport } from './../pages/_signed-in/set-aside-events/index'
 import { Route as SignedInJobsJobIdIndexRouteImport } from './../pages/_signed-in/jobs/$jobId/index'
 
 const SignedInRouteRoute = SignedInRouteRouteImport.update({
@@ -40,6 +41,12 @@ const SignedInJobsIndexRoute = SignedInJobsIndexRouteImport.update({
   path: '/jobs/',
   getParentRoute: () => SignedInRouteRoute,
 } as any)
+const SignedInSetAsideEventsIndexRoute =
+  SignedInSetAsideEventsIndexRouteImport.update({
+    id: '/set-aside-events/',
+    path: '/set-aside-events/',
+    getParentRoute: () => SignedInRouteRoute,
+  } as any)
 const SignedInJobsJobIdIndexRoute = SignedInJobsJobIdIndexRouteImport.update({
   id: '/jobs/$jobId/',
   path: '/jobs/$jobId/',
@@ -51,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/sign-in/': typeof SignInIndexRoute
   '/sign-up/': typeof SignUpIndexRoute
   '/jobs/': typeof SignedInJobsIndexRoute
+  '/set-aside-events/': typeof SignedInSetAsideEventsIndexRoute
   '/jobs/$jobId/': typeof SignedInJobsJobIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -58,6 +66,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInIndexRoute
   '/sign-up': typeof SignUpIndexRoute
   '/jobs': typeof SignedInJobsIndexRoute
+  '/set-aside-events': typeof SignedInSetAsideEventsIndexRoute
   '/jobs/$jobId': typeof SignedInJobsJobIdIndexRoute
 }
 export interface FileRoutesById {
@@ -67,13 +76,26 @@ export interface FileRoutesById {
   '/sign-in/': typeof SignInIndexRoute
   '/sign-up/': typeof SignUpIndexRoute
   '/_signed-in/jobs/': typeof SignedInJobsIndexRoute
+  '/_signed-in/set-aside-events/': typeof SignedInSetAsideEventsIndexRoute
   '/_signed-in/jobs/$jobId/': typeof SignedInJobsJobIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/sign-in/' | '/sign-up/' | '/jobs/' | '/jobs/$jobId/'
+  fullPaths:
+    | '/'
+    | '/sign-in/'
+    | '/sign-up/'
+    | '/jobs/'
+    | '/set-aside-events/'
+    | '/jobs/$jobId/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/sign-in' | '/sign-up' | '/jobs' | '/jobs/$jobId'
+  to:
+    | '/'
+    | '/sign-in'
+    | '/sign-up'
+    | '/jobs'
+    | '/set-aside-events'
+    | '/jobs/$jobId'
   id:
     | '__root__'
     | '/_signed-in'
@@ -81,6 +103,7 @@ export interface FileRouteTypes {
     | '/sign-in/'
     | '/sign-up/'
     | '/_signed-in/jobs/'
+    | '/_signed-in/set-aside-events/'
     | '/_signed-in/jobs/$jobId/'
   fileRoutesById: FileRoutesById
 }
@@ -128,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignedInJobsIndexRouteImport
       parentRoute: typeof SignedInRouteRoute
     }
+    '/_signed-in/set-aside-events/': {
+      id: '/_signed-in/set-aside-events/'
+      path: '/set-aside-events'
+      fullPath: '/set-aside-events/'
+      preLoaderRoute: typeof SignedInSetAsideEventsIndexRouteImport
+      parentRoute: typeof SignedInRouteRoute
+    }
     '/_signed-in/jobs/$jobId/': {
       id: '/_signed-in/jobs/$jobId/'
       path: '/jobs/$jobId'
@@ -140,11 +170,13 @@ declare module '@tanstack/react-router' {
 
 interface SignedInRouteRouteChildren {
   SignedInJobsIndexRoute: typeof SignedInJobsIndexRoute
+  SignedInSetAsideEventsIndexRoute: typeof SignedInSetAsideEventsIndexRoute
   SignedInJobsJobIdIndexRoute: typeof SignedInJobsJobIdIndexRoute
 }
 
 const SignedInRouteRouteChildren: SignedInRouteRouteChildren = {
   SignedInJobsIndexRoute: SignedInJobsIndexRoute,
+  SignedInSetAsideEventsIndexRoute: SignedInSetAsideEventsIndexRoute,
   SignedInJobsJobIdIndexRoute: SignedInJobsJobIdIndexRoute,
 }
 

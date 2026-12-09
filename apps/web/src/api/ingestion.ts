@@ -1,5 +1,4 @@
 import {
-  type MoveStatus,
   type SetAsideEventsResponse,
   SetAsideEventsResponseSchema,
 } from '@repo/contracts/uploads';
@@ -26,17 +25,32 @@ export async function redriveSetAsideEvents(): Promise<void> {
   await api.post('ingestion/set-aside-events/redrive');
 }
 
-/** Polls every 5 s while a move runs, otherwise not at all. */
+/** How long the page keeps checking after starting a move. */
+export const MOVE_START_WINDOW_MS = 60_000;
+
+/**
+ * Polls every 5 s while a move runs. Right after the user starts one, SQS
+ * may still report the previous move (and an approximate count), so the
+ * page also polls for up to a minute after the start while events remain.
+ */
 export function setAsideRefetchInterval(
-  moveStatus: MoveStatus | undefined,
+  data: SetAsideEventsResponse | undefined,
+  moveStartedAt: number | null,
+  now: number = Date.now(),
 ): number | false {
-  return moveStatus === 'running' ? MOVE_REFETCH_INTERVAL_MS : false;
+  if (data?.move?.status === 'running') return MOVE_REFETCH_INTERVAL_MS;
+  const justStarted =
+    moveStartedAt !== null && now - moveStartedAt < MOVE_START_WINDOW_MS;
+  return justStarted && (data?.count ?? 0) > 0
+    ? MOVE_REFETCH_INTERVAL_MS
+    : false;
 }
 
-export const setAsideEventsQueryOptions = () =>
+/** `moveStartedAt`: when this page last started a move, or null. */
+export const setAsideEventsQueryOptions = (moveStartedAt: number | null) =>
   queryOptions({
     queryKey: setAsideEventKeys.all,
     queryFn: listSetAsideEvents,
     refetchInterval: (query) =>
-      setAsideRefetchInterval(query.state.data?.move?.status),
+      setAsideRefetchInterval(query.state.data, moveStartedAt),
   });

@@ -40,6 +40,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <Link to="/jobs" {...navLinkProps}>
             Jobs
           </Link>
+          <Link to="/set-aside-events" {...navLinkProps}>
+            Set-aside events
+          </Link>
           <div className="ml-auto flex items-center gap-3">
             {user ? (
               <>
