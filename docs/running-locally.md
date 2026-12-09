@@ -400,7 +400,10 @@ pnpm --filter @repo/web start
 4. **Upload walkthrough in the browser** (needs the `dev` stage deployed and the worker running):
    - Open `http://localhost:3000/jobs`. Signed out, you land on the sign-in page; follow **Sign up**, create an account, and you are taken back to the jobs page with your email in the header.
    - Upload `test-fixtures/media/clip.mp4`. The job appears as `queued`, then `running`, and within a few seconds reaches `awaiting review` with its duration, resolution and codecs, without a reload. Its outputs are in the media bucket (see [Inspect resources](#inspect-resources)), and the run shows in the Temporal UI with `createPreview` and `createHlsRendition` on the `media-processing-transcode` queue.
-   - Approve it. Until the web app's review panel lands, use `POST /jobs/:id/review` as in the previous step. The job becomes `succeeded`.
+   - Click the job's filename to open its page, quickly enough to catch it running. The graph shows the nine steps from **Store source** to **QC review**; their statuses change as the steps finish, without a reload. For `clip.mp4` (320x240) the 720p and 1080p renditions are `skipped`, and the steps that ran show how long they took.
+   - Once the job is `awaiting review`, the **Review** panel holds the outputs: the HLS stream, the preview and the thumbnail. Play the stream and the preview. In the browser's network panel the playlists come from `localhost:3001` with an `Authorization` header, and the segments, preview and thumbnail come straight from the media bucket without one.
+   - Click **Reject** with an empty note: the form asks for a note and sends nothing. Then **Approve**: the job becomes `succeeded`, and the page shows the approval and when it was made. (Rejecting with a note ends a job `rejected` and shows the note.)
+   - Open **Set-aside events** in the header. With nothing set aside, it says so and offers no action. When events are listed, **Move back for handling** hands them all to ingestion again; the page shows the move running, then that none are set aside. The count and the moved number are approximate and can lag by a few seconds.
    - Reload the page: you stay signed in (the refresh cookie gets a new access token) and the job is still there (kept in PostgreSQL).
    - **Sign out**, then reload or open `/jobs`: you get the sign-in page.
 
