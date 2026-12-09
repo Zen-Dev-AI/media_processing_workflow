@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { JobFeedEvent } from './job-change-feed.js';
 import {
   JOB_CHANGED_CHANNEL,
+  LISTEN_RETRY_MS,
   PostgresJobChangeFeed,
 } from './postgres-job-change-feed.js';
 
@@ -35,7 +36,7 @@ async function startedFeed() {
   const feed = new PostgresJobChangeFeed(stub.listener);
   const events: JobFeedEvent[] = [];
   feed.events$.subscribe((event) => events.push(event));
-  await feed.onModuleInit();
+  feed.onModuleInit();
   return { ...stub, feed, events };
 }
 
@@ -73,6 +74,29 @@ describe('PostgresJobChangeFeed', () => {
     reconnect();
 
     expect(events).toEqual([{ type: 'resync' }, { type: 'resync' }]);
+  });
+
+  it('does not hold up startup, retries a failed first listen, then asks clients to resync', async () => {
+    vi.useFakeTimers();
+    try {
+      const stub = stubListener();
+      stub.listen.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      const feed = new PostgresJobChangeFeed(stub.listener);
+      const events: JobFeedEvent[] = [];
+      feed.events$.subscribe((event) => events.push(event));
+
+      feed.onModuleInit();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stub.listen).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(LISTEN_RETRY_MS);
+      expect(stub.listen).toHaveBeenCalledTimes(2);
+      expect(events).toEqual([{ type: 'resync' }]);
+      await feed.onModuleDestroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('completes the events and closes the connection on shutdown', async () => {

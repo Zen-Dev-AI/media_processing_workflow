@@ -11,6 +11,7 @@ import {
   type JobChangeFeed,
   type JobFeedEvent,
 } from './job-change-feed.js';
+import { type Observable, map, share } from 'rxjs';
 
 /** Where a stream's text goes: the HTTP response, in the controller. */
 export interface StreamSink {
@@ -19,12 +20,12 @@ export interface StreamSink {
 }
 
 /** How long the browser waits before reconnecting on its own (SSE `retry`). */
-export const RETRY_MS = 1000;
+const RETRY_MS = 1000;
 
 export const HEARTBEAT = ': heartbeat\n\n';
 
 /** One SSE event: `event:` and a JSON `data:` line, then a blank line. */
-export function formatEvent(event: JobFeedEvent): string {
+function formatEvent(event: JobFeedEvent): string {
   if (event.type === 'resync') {
     return `event: ${RESYNC_EVENT}\ndata: {}\n\n`;
   }
@@ -42,13 +43,16 @@ export class JobEventStreams {
   private readonly maxStreams: number;
   private readonly heartbeatMs: number;
   private openCount = 0;
+  /** Each event formatted once, shared by every open stream. */
+  private readonly formatted$: Observable<string>;
 
   constructor(
-    @Inject(JOB_CHANGE_FEED) private readonly feed: JobChangeFeed,
+    @Inject(JOB_CHANGE_FEED) feed: JobChangeFeed,
     config: ConfigService<EnvConfig, true>,
   ) {
     this.maxStreams = config.get('JOB_EVENTS_MAX_STREAMS', { infer: true });
     this.heartbeatMs = config.get('JOB_EVENTS_HEARTBEAT_MS', { infer: true });
+    this.formatted$ = feed.events$.pipe(map(formatEvent), share());
   }
 
   /** Streams open right now. */
@@ -64,9 +68,13 @@ export class JobEventStreams {
   /**
    * Starts a stream into `sink` until `expiresAt` (ms since the epoch).
    * Returns the function that closes it (on client disconnect); closing
-   * twice is harmless. Call only after `hasRoom()`.
+   * twice is harmless. Throws when there is no room: check `hasRoom()`
+   * first, before writing any response headers.
    */
   open(sink: StreamSink, expiresAt: number): () => void {
+    if (!this.hasRoom()) {
+      throw new Error('JobEventStreams.open: the stream limit is reached');
+    }
     this.openCount += 1;
     let closed = false;
 
@@ -85,8 +93,8 @@ export class JobEventStreams {
     };
 
     sink.write(`retry: ${RETRY_MS}\n\n`);
-    const subscription = this.feed.events$.subscribe({
-      next: (event) => sink.write(formatEvent(event)),
+    const subscription = this.formatted$.subscribe({
+      next: (chunk) => sink.write(chunk),
       complete: end,
     });
     const heartbeat = setInterval(

@@ -50,13 +50,9 @@ export interface NotificationListener {
  * listens again on its own after a dropped connection.
  */
 export function createNotificationListener(
-  connectionString?: string,
+  connectionString: string,
 ): NotificationListener {
-  const url = connectionString ?? process.env.DATABASE_URL;
-  if (!url) {
-    throw new Error('DATABASE_URL is not set');
-  }
-  const client = postgres(url, { max: 1 });
+  const client = postgres(connectionString, { max: 1 });
   return {
     listen: async (channel, onNotify, onListen) => {
       await client.listen(channel, onNotify, onListen);

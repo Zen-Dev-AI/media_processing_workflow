@@ -11,11 +11,6 @@ export function setSignedOutHandler(handler: () => void): void {
   onSignedOut = handler;
 }
 
-/** Runs the signed-out handler, for callers outside ky (the event stream). */
-export function signOutNow(): void {
-  onSignedOut();
-}
-
 /**
  * Shared ky instance for every API module in this folder (except `./auth`).
  *

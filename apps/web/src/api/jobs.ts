@@ -34,20 +34,16 @@ export async function listJobs(): Promise<Job[]> {
 }
 
 /**
- * How often the jobs list refetches: never while the event stream is open
- * (`live`), every 2 s otherwise. Jobs can be created elsewhere at any time,
- * so polling does not stop when every listed job is final.
+ * The jobs list refetches every 2 s unless the event stream is open (`live`).
+ * Jobs can be created elsewhere at any time, so polling does not stop when
+ * every listed job is final. TanStack Query pauses polling while the tab is
+ * hidden.
  */
-export function jobsRefetchInterval(live: boolean): number | false {
-  return live ? false : JOBS_REFETCH_INTERVAL_MS;
-}
-
-// TanStack Query pauses polling while the tab is hidden.
-export const jobsQueryOptions = (live = false) =>
+export const jobsQueryOptions = (live: boolean) =>
   queryOptions({
     queryKey: jobKeys.list(),
     queryFn: listJobs,
-    refetchInterval: jobsRefetchInterval(live),
+    refetchInterval: live ? false : JOBS_REFETCH_INTERVAL_MS,
   });
 
 /** Thrown by `getJob` when the API answers 404. */
@@ -78,13 +74,13 @@ export async function getJob(id: string): Promise<JobDetail> {
  */
 export function jobDetailRefetchInterval(
   status: JobStatus | undefined,
-  live = false,
+  live: boolean,
 ): number | false {
   if (live) return false;
   return status && isFinalJobStatus(status) ? false : JOBS_REFETCH_INTERVAL_MS;
 }
 
-export const jobDetailQueryOptions = (id: string, live = false) =>
+export const jobDetailQueryOptions = (id: string, live: boolean) =>
   queryOptions({
     queryKey: jobKeys.detail(id),
     queryFn: () => getJob(id),

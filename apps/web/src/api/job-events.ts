@@ -1,22 +1,20 @@
 import {
   JOB_CHANGED_EVENT,
   JobChangedEventSchema,
+  type JobEvent,
   RESYNC_EVENT,
 } from '@repo/contracts/job-events';
-import { session } from '~/auth/session';
-import { apiUrl } from '~/lib/config';
-import { signOutNow } from './client';
+import { api } from './client';
 import { SseParser } from './sse';
 
 // The job change stream, GET /job-events (add-live-job-updates design D9).
-// Read with fetch so it can send the bearer token, shared by every page that
-// subscribes, and reconnected with backoff whenever it drops.
+// Opened through the shared ky client, so it gets the bearer token and the
+// refresh-on-401 (and sign-out) handling every other API call has; read as
+// a stream, shared by every page that subscribes, and reconnected with
+// backoff whenever it drops.
 
-/** What subscribers hear. */
-export type JobStreamEvent =
-  | { type: 'job-changed'; jobId: string }
-  /** Changes may have been missed: refetch every job shown. */
-  | { type: 'resync' };
+/** What subscribers hear: a changed job, or `resync` (refetch every job shown). */
+export type JobStreamEvent = JobEvent;
 
 /**
  * `open` while events arrive; `connecting` while (re)connecting; `closed`
@@ -30,19 +28,40 @@ export const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
 /** No bytes, not even a heartbeat (every 15 s), for this long: reconnect. */
 export const SILENCE_TIMEOUT_MS = 45_000;
 
+/**
+ * How long the stream stays open after its last subscriber leaves. Moving
+ * from the jobs page to a job page unmounts one before mounting the other;
+ * the wait keeps one connection across that.
+ */
+export const IDLE_CLOSE_MS = 1_000;
+
 /** The delay before reconnect attempt `attempt` (0-based): 75-100% of the step. */
 export function backoffDelay(attempt: number, random: () => number): number {
   const base = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!;
   return Math.round(base * (0.75 + 0.25 * random()));
 }
 
+/** Waits `ms`, or less if `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
 export interface JobEventStreamDeps {
-  url: string;
-  fetch: (url: string, init: RequestInit) => Promise<Response>;
-  getToken: () => string | null;
-  /** Gets a new access token; `false` when the sign-in has ended. */
-  refresh: () => Promise<boolean>;
-  onSignedOut: () => void;
+  /**
+   * Requests GET /job-events. Authentication is the caller's: the app's
+   * ky client refreshes on 401 and signs out when that fails.
+   */
+  open: (signal: AbortSignal) => Promise<Response>;
   random?: () => number;
 }
 
@@ -52,20 +71,23 @@ export class JobEventStream {
   private readonly listeners = new Set<Listener>();
   private readonly stateListeners = new Set<() => void>();
   private state: JobStreamState = 'closed';
-  /** Bumped by stop(): a running loop from an earlier start sees it and ends. */
-  private generation = 0;
-  private controller: AbortController | null = null;
-  private wake: (() => void) | null = null;
+  /** Aborted by stop(): ends the current run, its connection and its waits. */
+  private run: AbortController | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: JobEventStreamDeps) {}
 
-  /** Listens for events; the first subscriber opens the stream, the last closes it. */
+  /**
+   * Listens for events. The first subscriber opens the stream; it closes
+   * IDLE_CLOSE_MS after the last one leaves, unless another subscribes.
+   */
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
-    if (this.listeners.size === 1) this.start();
+    clearTimeout(this.idleTimer);
+    if (!this.run) this.start();
     return () => {
-      if (!this.listeners.delete(listener)) return;
-      if (this.listeners.size === 0) this.stop();
+      if (!this.listeners.delete(listener) || this.listeners.size > 0) return;
+      this.idleTimer = setTimeout(() => this.stop(), IDLE_CLOSE_MS);
     };
   }
 
@@ -78,73 +100,54 @@ export class JobEventStream {
   };
 
   private start(): void {
-    void this.run(++this.generation);
+    this.run = new AbortController();
+    void this.loop(this.run.signal);
   }
 
   private stop(): void {
-    this.generation++;
-    this.controller?.abort();
-    this.wake?.();
+    this.run?.abort();
+    this.run = null;
     this.setState('closed');
   }
 
-  private async run(generation: number): Promise<void> {
-    const active = () => generation === this.generation;
+  private async loop(signal: AbortSignal): Promise<void> {
     let attempt = 0;
     let opened = false;
-    let justRefreshed = false;
-
-    while (active()) {
+    while (!signal.aborted) {
       this.setState('connecting');
-      const result = await this.connect(active, () => {
+      await this.connect(signal, () => {
         attempt = 0;
-        justRefreshed = false;
-        if (opened) this.emit({ type: 'resync' }); // missed while down (D5)
+        if (opened) this.emit({ type: RESYNC_EVENT }); // missed while down (D5)
         opened = true;
       });
-      if (!active()) return;
-
-      if (result === 'unauthorized' && !justRefreshed) {
-        if (!(await this.deps.refresh())) {
-          if (active()) {
-            this.setState('closed');
-            this.deps.onSignedOut();
-          }
-          return;
-        }
-        justRefreshed = true;
-        continue; // reconnect at once with the new token
-      }
-
+      if (signal.aborted) return;
       this.setState('closed');
-      await this.sleep(
+      await pause(
         backoffDelay(attempt++, this.deps.random ?? Math.random),
+        signal,
       );
     }
   }
 
-  /** One connection, until it ends, fails or is aborted. */
+  /** One connection, until it ends, fails, goes silent or the run stops. */
   private async connect(
-    active: () => boolean,
+    signal: AbortSignal,
     onOpen: () => void,
-  ): Promise<'ended' | 'unauthorized'> {
-    const controller = new AbortController();
-    this.controller = controller;
-    let silence: ReturnType<typeof setTimeout> | undefined;
+  ): Promise<void> {
+    const silence = new AbortController();
+    let silenceTimer: ReturnType<typeof setTimeout> | undefined;
     const watch = () => {
-      clearTimeout(silence);
-      silence = setTimeout(() => controller.abort(), SILENCE_TIMEOUT_MS);
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => silence.abort(), SILENCE_TIMEOUT_MS);
     };
 
     try {
-      const token = this.deps.getToken();
-      const res = await this.deps.fetch(this.deps.url, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      if (res.status === 401) return 'unauthorized';
-      if (!res.ok || !res.body) return 'ended';
+      const res = await this.deps.open(
+        AbortSignal.any([signal, silence.signal]),
+      );
+      // A 401 here means the refresh failed and ky has signed the user out;
+      // the page unmounts and stops the stream. Anything else: back off.
+      if (!res.ok || !res.body) return;
 
       watch();
       this.setState('open');
@@ -153,23 +156,23 @@ export class JobEventStream {
       const parser = new SseParser();
       for (;;) {
         const { value, done } = await reader.read();
-        if (done || !active()) return 'ended';
+        if (done) return;
         watch();
         for (const message of parser.push(value)) {
           this.handle(message.event, message.data);
         }
       }
     } catch {
-      return 'ended'; // network error, or aborted (silence or stop)
+      // network error, or aborted (silence or stop)
     } finally {
-      clearTimeout(silence);
-      controller.abort();
+      clearTimeout(silenceTimer);
+      silence.abort();
     }
   }
 
   private handle(event: string, data: string): void {
     if (event === RESYNC_EVENT) {
-      this.emit({ type: 'resync' });
+      this.emit({ type: RESYNC_EVENT });
       return;
     }
     if (event !== JOB_CHANGED_EVENT) return;
@@ -181,7 +184,7 @@ export class JobEventStream {
     }
     const parsed = JobChangedEventSchema.safeParse(json);
     if (parsed.success) {
-      this.emit({ type: 'job-changed', jobId: parsed.data.jobId });
+      this.emit({ type: JOB_CHANGED_EVENT, jobId: parsed.data.jobId });
     }
   }
 
@@ -194,27 +197,15 @@ export class JobEventStream {
     this.state = state;
     for (const listener of this.stateListeners) listener();
   }
-
-  /** Waits `ms`, or less if stop() wakes it. */
-  private sleep(ms: number): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const timer = setTimeout(done, ms);
-      function done() {
-        clearTimeout(timer);
-        resolve();
-      }
-      this.wake = done;
-    }).finally(() => {
-      this.wake = null;
-    });
-  }
 }
 
 /** The app's one stream, shared by the jobs page and job pages. */
 export const jobEventStream = new JobEventStream({
-  url: `${apiUrl}/job-events`,
-  fetch: (url, init) => fetch(url, init),
-  getToken: () => session.accessToken,
-  refresh: () => session.refresh(),
-  onSignedOut: signOutNow,
+  open: (signal) =>
+    api.get('job-events', {
+      signal,
+      timeout: false,
+      throwHttpErrors: false,
+      cache: 'no-store',
+    }),
 });

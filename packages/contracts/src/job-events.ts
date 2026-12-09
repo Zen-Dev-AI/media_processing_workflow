@@ -13,8 +13,10 @@ export const JOB_CHANGED_EVENT = 'job-changed';
  */
 export const RESYNC_EVENT = 'resync';
 
-export const JOB_EVENT_NAMES = [JOB_CHANGED_EVENT, RESYNC_EVENT] as const;
-export type JobEventName = (typeof JOB_EVENT_NAMES)[number];
+/** A job event as both apps handle it, after parsing. */
+export type JobEvent =
+  | { type: typeof JOB_CHANGED_EVENT; jobId: string }
+  | { type: typeof RESYNC_EVENT };
 
 /** The data of a `job-changed` event. */
 export const JobChangedEventSchema = z.object({

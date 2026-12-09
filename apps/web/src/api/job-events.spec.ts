@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   backoffDelay,
+  IDLE_CLOSE_MS,
   JobEventStream,
   type JobStreamEvent,
   SILENCE_TIMEOUT_MS,
@@ -10,7 +11,6 @@ const JOB_ID = '0b9f3c1e-5a8d-4c2b-9e7f-1a2b3c4d5e6f';
 const encoder = new TextEncoder();
 
 interface Connection {
-  authorization: string | undefined;
   send: (text: string) => void;
   end: () => void;
   aborted: () => boolean;
@@ -23,9 +23,7 @@ interface Connection {
 function fakeServer() {
   const planned: (number | 'network-error')[] = [];
   const connections: Connection[] = [];
-  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
-    const authorization = (init.headers as Record<string, string>)
-      .authorization;
+  const open = vi.fn(async (signal: AbortSignal) => {
     const answer = planned.shift();
     if (answer === 'network-error') throw new TypeError('Failed to fetch');
     if (typeof answer === 'number') {
@@ -37,7 +35,7 @@ function fakeServer() {
         controller = c;
       },
     });
-    init.signal?.addEventListener('abort', () => {
+    signal.addEventListener('abort', () => {
       try {
         controller.error(new DOMException('Aborted', 'AbortError'));
       } catch {
@@ -45,35 +43,23 @@ function fakeServer() {
       }
     });
     connections.push({
-      authorization,
       send: (text) => controller.enqueue(encoder.encode(text)),
       end: () => controller.close(),
-      aborted: () => init.signal?.aborted ?? false,
+      aborted: () => signal.aborted,
     });
     return new Response(body, { status: 200 });
   });
-  return { fetch, planned, connections };
+  return { open, planned, connections };
 }
 
-function setup({ refreshSucceeds = true } = {}) {
+function setup() {
   const server = fakeServer();
-  let token = 'token-1';
-  const refresh = vi.fn(async () => {
-    if (!refreshSucceeds) return false;
-    token = 'token-2';
-    return true;
-  });
-  const onSignedOut = vi.fn();
   const stream = new JobEventStream({
-    url: 'http://api.test/job-events',
-    fetch: server.fetch,
-    getToken: () => token,
-    refresh,
-    onSignedOut,
+    open: server.open,
     random: () => 1, // no jitter: delays are exactly BACKOFF_MS
   });
   const events: JobStreamEvent[] = [];
-  return { ...server, stream, refresh, onSignedOut, events };
+  return { ...server, fetch: server.open, stream, events };
 }
 
 /** Lets pending promises and due timers run. */
@@ -88,13 +74,12 @@ describe('JobEventStream', () => {
     vi.useRealTimers();
   });
 
-  it('opens with the bearer token and reports job-changed events', async () => {
+  it('opens and reports job-changed events', async () => {
     const { stream, connections, events } = setup();
     stream.subscribe((e) => events.push(e));
     await tick();
 
     expect(stream.getState()).toBe('open');
-    expect(connections[0]!.authorization).toBe('Bearer token-1');
 
     connections[0]!.send(`retry: 1000\n\n: heartbeat\n\n`);
     connections[0]!.send(`event: job-changed\ndata: {"jobId":"${JOB_ID}"}\n\n`);
@@ -116,7 +101,7 @@ describe('JobEventStream', () => {
     expect(events).toEqual([{ type: 'resync' }]);
   });
 
-  it('shares one connection, and closes it when the last subscriber leaves', async () => {
+  it('shares one connection, and closes it soon after the last subscriber leaves', async () => {
     const { stream, fetch, connections } = setup();
     const first = stream.subscribe(() => {});
     const second = stream.subscribe(() => {});
@@ -124,15 +109,32 @@ describe('JobEventStream', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
 
     first();
-    await tick();
+    await tick(IDLE_CLOSE_MS);
     expect(connections[0]!.aborted()).toBe(false);
 
     second();
-    await tick();
+    await tick(IDLE_CLOSE_MS - 1);
+    expect(connections[0]!.aborted()).toBe(false);
+    await tick(1);
     expect(connections[0]!.aborted()).toBe(true);
     expect(stream.getState()).toBe('closed');
     await tick(60_000);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the connection when a page leaves and the next one subscribes at once', async () => {
+    const { stream, fetch, connections } = setup();
+    const leaving = stream.subscribe(() => {});
+    await tick();
+
+    leaving();
+    const arriving = stream.subscribe(() => {});
+    await tick(IDLE_CLOSE_MS * 2);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(connections[0]!.aborted()).toBe(false);
+    expect(stream.getState()).toBe('open');
+    arriving();
   });
 
   it('reconnects after 1, 2 and 4 s while the API fails, then resets the delay once open', async () => {
@@ -183,42 +185,15 @@ describe('JobEventStream', () => {
     expect(events).toEqual([{ type: 'resync' }]);
   });
 
-  it('refreshes the token on 401 and reconnects at once with the new one', async () => {
-    const { stream, planned, connections, refresh } = setup();
+  it('backs off when the API still answers 401 (the client has signed out)', async () => {
+    const { stream, fetch, planned } = setup();
     planned.push(401);
     stream.subscribe(() => {});
     await tick();
 
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(stream.getState()).toBe('open');
-    expect(connections[0]!.authorization).toBe('Bearer token-2');
-  });
-
-  it('backs off instead of refreshing again when the new token also gets 401', async () => {
-    const { stream, fetch, planned, refresh } = setup();
-    planned.push(401, 401);
-    stream.subscribe(() => {});
-    await tick();
-
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledTimes(2);
     expect(stream.getState()).toBe('closed');
     await tick(1_000);
-    expect(fetch).toHaveBeenCalledTimes(3);
-  });
-
-  it('signs out and stops when the refresh fails', async () => {
-    const { stream, fetch, planned, onSignedOut } = setup({
-      refreshSucceeds: false,
-    });
-    planned.push(401);
-    stream.subscribe(() => {});
-    await tick();
-
-    expect(onSignedOut).toHaveBeenCalledTimes(1);
-    expect(stream.getState()).toBe('closed');
-    await tick(60_000);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('reconnects when nothing, not even a heartbeat, arrives for 45 s', async () => {
@@ -246,6 +221,7 @@ describe('JobEventStream', () => {
     const unsubscribe = stream.subscribe(() => {});
     await tick(1_000);
     unsubscribe();
+    await tick(IDLE_CLOSE_MS);
 
     expect(states).toEqual([
       'connecting',

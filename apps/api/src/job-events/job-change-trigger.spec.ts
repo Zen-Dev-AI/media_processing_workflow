@@ -11,6 +11,7 @@ import {
   vi,
 } from 'vitest';
 import { insertJob, insertSteps } from '../jobs/jobs.factory.js';
+import { JOB_CHANGED_CHANNEL } from './postgres-job-change-feed.js';
 
 // The notify_job_changed triggers from migration 0005 (design D2), run
 // against PGlite with the real migrations.
@@ -25,7 +26,7 @@ describe('job change triggers', () => {
 
   beforeEach(async () => {
     notified = [];
-    unlisten = await testDb.listen('job_changed', (payload) => {
+    unlisten = await testDb.listen(JOB_CHANGED_CHANNEL, (payload) => {
       notified.push(payload);
     });
   });
