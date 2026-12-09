@@ -69,6 +69,15 @@ export const EnvSchema = z.object({
   COOKIE_SECURE: z.stringbool().default(true),
   /** Requests per minute per IP across the API. */
   THROTTLE_LIMIT: z.coerce.number().int().min(1).default(600),
+  /** Most open GET /job-events streams per API instance (add-live-job-updates D6). */
+  JOB_EVENTS_MAX_STREAMS: z.coerce.number().int().min(1).default(100),
+  /** Heartbeat interval on an open stream, in ms (D4); under 30 s. */
+  JOB_EVENTS_HEARTBEAT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(30_000)
+    .default(15_000),
 });
 
 export type EnvConfig = z.infer<typeof EnvSchema>;

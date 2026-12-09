@@ -10,6 +10,11 @@ export class FakeJobChangeFeed implements JobChangeFeed {
     this.events.next(event);
   }
 
+  /** Ends the feed, as the real one does on shutdown. */
+  complete(): void {
+    this.events.complete();
+  }
+
   /** Whether any stream is subscribed. */
   get observed(): boolean {
     return this.events.observed;

@@ -20,7 +20,15 @@ describe('EnvSchema auth settings', () => {
       REFRESH_TOKEN_TTL: '7d',
       COOKIE_SECURE: true,
       THROTTLE_LIMIT: 600,
+      JOB_EVENTS_MAX_STREAMS: 100,
+      JOB_EVENTS_HEARTBEAT_MS: 15_000,
     });
+  });
+
+  it('refuses a heartbeat interval over 30 s', () => {
+    expect(() =>
+      EnvSchema.parse({ ...base, JOB_EVENTS_HEARTBEAT_MS: '60000' }),
+    ).toThrow('Too big');
   });
 
   it('requires JWT_SECRET', () => {
