@@ -6,7 +6,13 @@ import {
   expect,
   request as playwrightRequest,
 } from '@playwright/test';
-import { type Job, JobListResponseSchema } from '@repo/contracts/jobs';
+import {
+  type Job,
+  type JobDetail,
+  JobDetailResponseSchema,
+  JobListResponseSchema,
+  type JobStatus,
+} from '@repo/contracts/jobs';
 import {
   type CreateUploadRequest,
   type CreateUploadResponse,
@@ -24,12 +30,26 @@ import {
 // e2e AWS stage) -> S3 event on SQS -> API consumer -> Temporal -> worker.
 
 /**
- * A job reaches its final status within a few seconds: the D12 spike measured
- * S3 -> SQS delivery at 1.3 s at most, and promote and probe (ffprobe reading a
- * signed HTTPS URL) are fast on tiny files. Allow for a cold worker, STS role
- * sessions on first use, and activity retries.
+ * A job finishes processing within a few seconds: the D12 spike measured
+ * S3 -> SQS delivery at 1.3 s at most, probe (ffprobe reading a signed HTTPS
+ * URL) is fast on tiny files, and the transcodes of the 1-second fixtures
+ * take under a second each. Allow for a cold worker, STS role sessions on
+ * first use, and activity retries.
  */
-export const FINAL_STATUS_TIMEOUT_MS = 30_000;
+export const FINAL_STATUS_TIMEOUT_MS = 60_000;
+
+/** Where processing stops: waiting for review, or failed. */
+export const PROCESSED_STATUSES: readonly JobStatus[] = [
+  'awaiting_review',
+  'failed',
+];
+
+/** Statuses a job never leaves. */
+export const FINAL_STATUSES: readonly JobStatus[] = [
+  'succeeded',
+  'rejected',
+  'failed',
+];
 
 /** A file from test-fixtures/media. */
 export async function readFixture(name: string): Promise<Buffer> {
@@ -97,8 +117,11 @@ export async function listJobs(request: APIRequestContext): Promise<Job[]> {
   return JobListResponseSchema.parse(await res.json()).jobs;
 }
 
-/** Polls GET /jobs until the job exists and is final, then returns it. */
-export async function waitForFinalJob(
+/**
+ * Polls GET /jobs until the job exists and processing has stopped (it is
+ * awaiting review, or failed), then returns it.
+ */
+export async function waitForProcessedJob(
   request: APIRequestContext,
   id: string,
 ): Promise<Job> {
@@ -107,12 +130,118 @@ export async function waitForFinalJob(
     .poll(
       async () => {
         job = (await listJobs(request)).find((j) => j.id === id);
-        return job?.status;
+        return job && PROCESSED_STATUSES.includes(job.status);
       },
       { timeout: FINAL_STATUS_TIMEOUT_MS },
     )
-    .toMatch(/^(succeeded|failed)$/);
+    .toBe(true);
   return job!;
+}
+
+/** GET /jobs/:id: the job with its steps and outputs. */
+export async function getJob(
+  request: APIRequestContext,
+  id: string,
+): Promise<JobDetail> {
+  const res = await request.get(`${API_URL}/jobs/${id}`);
+  expect(res.status(), await res.text()).toBe(200);
+  return JobDetailResponseSchema.parse(await res.json()).job;
+}
+
+/** Polls GET /jobs/:id until the job's status is one of `statuses`. */
+export async function waitForJobDetail(
+  request: APIRequestContext,
+  id: string,
+  statuses: readonly JobStatus[] = PROCESSED_STATUSES,
+): Promise<JobDetail> {
+  let job: JobDetail | undefined;
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`${API_URL}/jobs/${id}`);
+        if (res.status() === 404) return false;
+        expect(res.status()).toBe(200);
+        job = JobDetailResponseSchema.parse(await res.json()).job;
+        return statuses.includes(job.status);
+      },
+      { timeout: FINAL_STATUS_TIMEOUT_MS },
+    )
+    .toBe(true);
+  return job!;
+}
+
+/** Polls GET /jobs/:id until the job is final (succeeded, rejected, failed). */
+export function waitForFinalJobDetail(
+  request: APIRequestContext,
+  id: string,
+): Promise<JobDetail> {
+  return waitForJobDetail(request, id, FINAL_STATUSES);
+}
+
+/** POST /jobs/:id/review; returns the response for the caller to check. */
+export function postReview(
+  request: APIRequestContext,
+  id: string,
+  body: unknown,
+) {
+  return request.post(`${API_URL}/jobs/${id}/review`, { data: body });
+}
+
+/** Approves a job that is awaiting review; returns it, now succeeded. */
+export async function approveJob(
+  request: APIRequestContext,
+  id: string,
+): Promise<JobDetail> {
+  const res = await postReview(request, id, { decision: 'approve' });
+  expect(res.status(), await res.text()).toBe(200);
+  return JobDetailResponseSchema.parse(await res.json()).job;
+}
+
+/** Rejects a job that is awaiting review; returns it, now rejected. */
+export async function rejectJob(
+  request: APIRequestContext,
+  id: string,
+  note: string,
+): Promise<JobDetail> {
+  const res = await postReview(request, id, { decision: 'reject', note });
+  expect(res.status(), await res.text()).toBe(200);
+  return JobDetailResponseSchema.parse(await res.json()).job;
+}
+
+/** An S3 "object created" event for an upload key in the e2e ingest bucket. */
+function uploadEventBody(key: string): string {
+  const stage = loadE2eStage();
+  return JSON.stringify({
+    Records: [
+      {
+        eventName: 'ObjectCreated:Post',
+        s3: {
+          bucket: { name: stage.ingestBucket },
+          object: { key },
+        },
+      },
+    ],
+  });
+}
+
+/**
+ * Sends a message with the developer's own sign-in: the test runner is
+ * tooling, not an app, so it uses none of the stage's app roles
+ * (add-aws-dev-environment design D10).
+ */
+async function sendToQueue(queueUrl: string, body: string): Promise<void> {
+  const stage = loadE2eStage();
+  const sqs = new SQSClient({
+    region: stage.region,
+    credentials: fromNodeProviderChain({ profile: AWS_PROFILE }),
+  });
+  try {
+    await sqs.send(
+      new SendMessageCommand({ QueueUrl: queueUrl, MessageBody: body }),
+    );
+  } finally {
+    sqs.destroy();
+  }
 }
 
 /**
@@ -120,31 +249,19 @@ export async function waitForFinalJob(
  * queue by hand, as a redelivered or duplicated notification would arrive.
  */
 export async function sendUploadEvent(jobId: string): Promise<void> {
-  const stage = loadE2eStage();
-  // The test runner is tooling, not an app: it uses the developer's own
-  // sign-in, not one of the stage's app roles (design D10).
-  const sqs = new SQSClient({
-    region: stage.region,
-    credentials: fromNodeProviderChain({ profile: AWS_PROFILE }),
-  });
-  try {
-    await sqs.send(
-      new SendMessageCommand({
-        QueueUrl: stage.ingestQueueUrl,
-        MessageBody: JSON.stringify({
-          Records: [
-            {
-              eventName: 'ObjectCreated:Post',
-              s3: {
-                bucket: { name: stage.ingestBucket },
-                object: { key: uploadKey(jobId) },
-              },
-            },
-          ],
-        }),
-      }),
-    );
-  } finally {
-    sqs.destroy();
-  }
+  await sendToQueue(
+    loadE2eStage().ingestQueueUrl,
+    uploadEventBody(uploadKey(jobId)),
+  );
+}
+
+/**
+ * Puts an upload event straight on the e2e dead-letter queue, as if it had
+ * failed every attempt: it is "set aside" without waiting for ten failures.
+ * Returns the event's upload key.
+ */
+export async function sendSetAsideEvent(jobId: string): Promise<string> {
+  const key = uploadKey(jobId);
+  await sendToQueue(loadE2eStage().ingestDlqUrl, uploadEventBody(key));
+  return key;
 }

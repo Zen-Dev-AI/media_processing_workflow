@@ -27,7 +27,7 @@ test.describe('Jobs page', () => {
     await expect(page.getByTestId('empty-jobs')).toBeVisible();
   });
 
-  test('an uploaded video reaches succeeded with its metadata, without a reload', async ({
+  test('an uploaded video reaches awaiting review with its metadata, without a reload', async ({
     page,
   }) => {
     await page.goto('/jobs');
@@ -43,16 +43,21 @@ test.describe('Jobs page', () => {
     ).toBeVisible();
 
     const row = rowFor(page, 'clip.mp4');
-    await expect(row.getByTestId(/^job-status-/)).toHaveText('succeeded', {
-      timeout: FINAL_STATUS_TIMEOUT_MS,
-    });
+    await expect(row.getByTestId(/^job-status-/)).toHaveText(
+      'awaiting review',
+      {
+        timeout: FINAL_STATUS_TIMEOUT_MS,
+      },
+    );
     await expect(row.getByTestId(/^job-metadata-/)).toHaveText(
       '0:01 · 320x240 · h264 / aac',
     );
     await expect(row).toContainText('10.4 KB');
   });
 
-  test('an audio-only file succeeds with no video', async ({ page }) => {
+  test('an audio-only file reaches awaiting review with no video', async ({
+    page,
+  }) => {
     await page.goto('/jobs');
 
     await uploadThroughForm(page, {
@@ -62,9 +67,12 @@ test.describe('Jobs page', () => {
     });
 
     const row = rowFor(page, 'tone.m4a');
-    await expect(row.getByTestId(/^job-status-/)).toHaveText('succeeded', {
-      timeout: FINAL_STATUS_TIMEOUT_MS,
-    });
+    await expect(row.getByTestId(/^job-status-/)).toHaveText(
+      'awaiting review',
+      {
+        timeout: FINAL_STATUS_TIMEOUT_MS,
+      },
+    );
     await expect(row.getByTestId(/^job-metadata-/)).toHaveText(
       '0:01 · audio · aac',
     );
@@ -115,15 +123,15 @@ test.describe('Jobs page', () => {
       timeout: FINAL_STATUS_TIMEOUT_MS,
     });
     await expect(page.getByTestId(/^job-error-/)).toHaveText(
-      'Unsupported media: no audio or video stream found',
+      'probe: Unsupported media: no audio or video stream found',
     );
   });
 
-  test('jobs have no controls to retry, cancel or change them', async ({
+  test('jobs have no controls to retry, cancel or change them, only a link to the job page', async ({
     page,
     request,
   }) => {
-    await uploadFixture(request, 'clip.mp4', 'video/mp4');
+    const jobId = await uploadFixture(request, 'clip.mp4', 'video/mp4');
     await page.goto('/jobs');
 
     const table = page.getByTestId('job-table');
@@ -131,7 +139,9 @@ test.describe('Jobs page', () => {
       timeout: FINAL_STATUS_TIMEOUT_MS,
     });
     await expect(table.getByRole('button')).toHaveCount(0);
-    await expect(table.getByRole('link')).toHaveCount(0);
+    const links = table.getByRole('link');
+    await expect(links).toHaveCount(1);
+    await expect(links).toHaveAttribute('href', `/jobs/${jobId}`);
     await expect(table.locator('input, select, textarea')).toHaveCount(0);
   });
 });

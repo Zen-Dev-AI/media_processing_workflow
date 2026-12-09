@@ -180,7 +180,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 8. End-to-end tests
 
-- [ ] 8.1 Update `apps/e2e`:
+- [x] 8.1 Update `apps/e2e`:
   - jobs now stop at `awaiting_review`: add `approveJob` and `rejectJob` helpers, and make the existing tests that expect `succeeded` approve the job first (or expect `awaiting_review`);
   - pass `FFMPEG_PATH` and `RECONCILE_INTERVAL` to the worker (the transcode queue follows `TEMPORAL_TASK_QUEUE`), and `INGEST_DLQ_URL` (from the e2e stage outputs) to the API, in `playwright.config.ts`;
   - change "jobs have no controls" to allow exactly one link per row, to the job page;

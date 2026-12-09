@@ -60,7 +60,9 @@ export default defineConfig({
     {
       // The worker serves no HTTP, so wait for its "polling" log line instead.
       // It needs Temporal from `docker compose up`, the e2e AWS stage, and
-      // ffprobe (FFmpeg) on PATH or at FFPROBE_PATH.
+      // FFmpeg (ffprobe and ffmpeg) on PATH or at FFPROBE_PATH / FFMPEG_PATH.
+      // Its transcode queue is `<TEMPORAL_TASK_QUEUE>-transcode`, and its
+      // reconcile Schedule is named after its queue, so neither touches dev's.
       command:
         'pnpm --filter @repo/worker build && pnpm --filter @repo/worker start',
       wait: { stdout: /Polling task queue/ },
@@ -71,6 +73,10 @@ export default defineConfig({
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
         ...workerAwsEnv(stage),
         FFPROBE_PATH: process.env.FFPROBE_PATH ?? 'ffprobe',
+        FFMPEG_PATH: process.env.FFMPEG_PATH ?? 'ffmpeg',
+        // No suite test waits on the reconciler; a short interval cleans up
+        // after runs ended by hand while debugging.
+        RECONCILE_INTERVAL: '30s',
       },
     },
     {

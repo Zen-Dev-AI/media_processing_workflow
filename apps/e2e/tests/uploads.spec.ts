@@ -6,8 +6,9 @@ import {
   readFixture,
   requestUpload,
   sendUploadEvent,
+  approveJob,
   uploadFixture,
-  waitForFinalJob,
+  waitForProcessedJob,
 } from '../fixtures/uploads.js';
 import { API_URL } from '../setup/env.js';
 
@@ -20,7 +21,7 @@ import { API_URL } from '../setup/env.js';
 const NO_JOB_WAIT_MS = 5_000;
 
 test.describe('Uploads and ingestion (API)', () => {
-  test('an uploaded video becomes a job that succeeds with its metadata', async ({
+  test('an uploaded video becomes a job that awaits review with its metadata, then succeeds once approved', async ({
     request,
   }) => {
     const jobId = await uploadFixture(
@@ -31,8 +32,8 @@ test.describe('Uploads and ingestion (API)', () => {
     );
 
     // Parsed with JobListResponseSchema inside listJobs.
-    const job = await waitForFinalJob(request, jobId);
-    expect(job.status).toBe('succeeded');
+    const job = await waitForProcessedJob(request, jobId);
+    expect(job.status).toBe('awaiting_review');
     expect(job.errorMessage).toBeNull();
     expect(job.source).toEqual({
       filename: 'my clip ü.mp4',
@@ -44,6 +45,8 @@ test.describe('Uploads and ingestion (API)', () => {
       video: { codec: 'h264', width: 320, height: 240, frameRate: 25 },
       audio: { codec: 'aac', channels: 1, sampleRate: 44100 },
     });
+
+    expect((await approveJob(request, jobId)).status).toBe('succeeded');
   });
 
   test('a file that is not audio or video fails as unsupported media', async ({
@@ -51,10 +54,10 @@ test.describe('Uploads and ingestion (API)', () => {
   }) => {
     const jobId = await uploadFixture(request, 'not-media.mp4', 'video/mp4');
 
-    const job = await waitForFinalJob(request, jobId);
+    const job = await waitForProcessedJob(request, jobId);
     expect(job.status).toBe('failed');
     expect(job.errorMessage).toBe(
-      'Unsupported media: no audio or video stream found',
+      'probe: Unsupported media: no audio or video stream found',
     );
     expect(job.metadata).toBeNull();
   });
@@ -126,14 +129,14 @@ test.describe('Uploads and ingestion (API)', () => {
     await sendUploadEvent(jobId);
     await sendUploadEvent(jobId);
 
-    const job = await waitForFinalJob(request, jobId);
-    expect(job.status).toBe('succeeded');
+    const job = await waitForProcessedJob(request, jobId);
+    expect(job.status).toBe('awaiting_review');
 
     // Give the extra events time to be handled, then check nothing changed.
     await new Promise((resolve) => setTimeout(resolve, NO_JOB_WAIT_MS));
     const jobs = await listJobs(request);
     expect(jobs.map((j) => j.id)).toEqual([jobId]);
-    expect(jobs[0]?.status).toBe('succeeded');
+    expect(jobs[0]?.status).toBe('awaiting_review');
   });
 
   test('an event for an upload that never happened creates no job', async ({
