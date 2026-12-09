@@ -11,6 +11,7 @@ import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IngestionModule } from './ingestion/ingestion.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
+import { SetAsideEventsModule } from './set-aside-events/set-aside-events.module.js';
 import { ThrottlingModule } from './throttling/throttling.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 
@@ -67,6 +68,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
     IngestionModule,
     JobsModule,
     UploadsModule,
+    SetAsideEventsModule,
   ],
   providers: [
     {

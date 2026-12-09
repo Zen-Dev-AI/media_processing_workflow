@@ -138,7 +138,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - segment rewriting (comments and tags untouched);
   - 404 for an audio-only job and an unknown rendition;
   - 401 without a token.
-- [ ] 6.4 Add `SET_ASIDE_EVENT_QUEUE`/`SetAsideEventQueue` and `SqsSetAsideEventQueue` (D11), the `INGEST_DLQ_URL` env setting, and the routes `GET /ingestion/set-aside-events` and `POST /ingestion/set-aside-events/redrive` (202, or 409 while a move runs). Verify:
+- [x] 6.4 Add `SET_ASIDE_EVENT_QUEUE`/`SetAsideEventQueue` and `SqsSetAsideEventQueue` (D11), the `INGEST_DLQ_URL` env setting, and the routes `GET /ingestion/set-aside-events` and `POST /ingestion/set-aside-events/redrive` (202, or 409 while a move runs). Verify:
   - unit tests with a stubbed `SQSClient` cover peeking without deleting (`VisibilityTimeout=0`, de-duplication by message id), unreadable bodies giving a null key, the 409, and the move status;
   - the controller tests cover 401.
 - [ ] 6.5 Update `docs/architecture.md` (the new routes, signed links and HLS playlist rewriting, the set-aside events flow) and `docs/running-locally.md` (`INGEST_DLQ_URL`; curl/PowerShell examples for `GET /jobs/:id`, the master playlist and the set-aside events). Verify the examples run as written against `pnpm dev` and the dev stage.

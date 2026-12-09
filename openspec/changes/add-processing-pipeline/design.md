@@ -333,7 +333,7 @@ Then its `running` steps become `failed` with the same message and its `pending`
 
 ### D11. Set-aside events: SQS `StartMessageMoveTask`
 
-**API interface.** A new interface, `SET_ASIDE_EVENT_QUEUE` / `SetAsideEventQueue`, with three methods:
+**API interface.** A new interface, `SET_ASIDE_EVENT_QUEUE` / `SetAsideEventQueue`, with four methods (`latestMove()` reads the newest `ListMessageMoveTasks` result for the listing's `move` field):
 
 - **`count()`:** `GetQueueAttributes`, `ApproximateNumberOfMessages`.
 - **`peek(max)`:** `ReceiveMessage` with `VisibilityTimeout=0`, `WaitTimeSeconds=1` and the `ApproximateFirstReceiveTimestamp` and `ApproximateReceiveCount` attributes.

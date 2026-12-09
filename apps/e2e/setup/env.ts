@@ -59,6 +59,7 @@ export interface E2eStage {
   ingestBucket: string;
   mediaBucket: string;
   ingestQueueUrl: string;
+  ingestDlqUrl: string;
   apiRoleArn: string;
   workerRoleArn: string;
 }
@@ -92,6 +93,7 @@ export function loadE2eStage(): E2eStage {
     ingestBucket: get('IngestBucketName'),
     mediaBucket: get('MediaBucketName'),
     ingestQueueUrl,
+    ingestDlqUrl: get('IngestDlqUrl'),
     apiRoleArn: get('ApiRoleArn'),
     workerRoleArn: get('WorkerRoleArn'),
   };
@@ -106,6 +108,7 @@ export function apiAwsEnv(stage: E2eStage): Record<string, string> {
     AWS_ROLE_SESSION_NAME: 'media-e2e-api',
     INGEST_BUCKET: stage.ingestBucket,
     INGEST_QUEUE_URL: stage.ingestQueueUrl,
+    INGEST_DLQ_URL: stage.ingestDlqUrl,
     MEDIA_BUCKET: stage.mediaBucket,
   };
 }

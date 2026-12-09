@@ -28,6 +28,7 @@ export const TEST_ENV = {
   INGEST_BUCKET: 'ingest-bucket',
   MEDIA_BUCKET: 'media-bucket',
   INGEST_QUEUE_URL: 'https://sqs.us-east-1.amazonaws.com/000000000000/q',
+  INGEST_DLQ_URL: 'https://sqs.us-east-1.amazonaws.com/000000000000/dlq',
   JWT_SECRET: TEST_JWT_SECRET,
 };
 
