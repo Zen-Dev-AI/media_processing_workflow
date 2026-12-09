@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { jobDetailQueryOptions, JobNotFoundError } from '~/api/jobs';
 import { Button } from '~/components/ui/button';
+import { JobOutputs } from './components/job-outputs';
 import { JobSummary } from './components/job-summary';
 import { StepGraph } from './components/step-graph';
 
@@ -48,6 +49,7 @@ function JobPage() {
       {jobQuery.data && (
         <>
           <JobSummary job={jobQuery.data} />
+          <JobOutputs outputs={jobQuery.data.outputs} />
           {jobQuery.data.steps.length > 0 ? (
             <StepGraph steps={jobQuery.data.steps} />
           ) : (

@@ -163,7 +163,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify a unit test checks the layout constant has a position for every step and that the nodes and edges are built from `STEP_NAMES` and `STEP_EDGES`. With `pnpm dev`, check that a running job's nodes change status without a reload.
 
-- [ ] 7.3 Add the output viewers: the thumbnail image, a `<video>` or `<audio>` preview by content type, and an HLS player component with hls.js. It adds the bearer header only for URLs on the API, refreshes the session before loading, and shows a message where hls.js is unsupported. Verify:
+- [x] 7.3 Add the output viewers: the thumbnail image, a `<video>` or `<audio>` preview by content type, and an HLS player component with hls.js. It adds the bearer header only for URLs on the API, refreshes the session before loading, and shows a message where hls.js is unsupported. Verify:
   - a unit test of the header rule: API URL gets the header, S3 URL does not;
   - in the browser against dev, the preview and the HLS stream of `clip.mp4` play, and the network panel shows no `Authorization` header on S3 requests.
 - [ ] 7.4 Link each job's filename in the jobs table to its job page (the only link in the row). Add the set-aside events page `pages/_signed-in/set-aside-events/`:
