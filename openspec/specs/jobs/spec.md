@@ -24,12 +24,12 @@ If the system records a job but cannot start its processing, it SHALL retry the 
 
 ### Requirement: Successful processing
 
-A job whose processing completes SHALL move from `queued` to `running` when processing begins and to `succeeded` when it completes, with `startedAt` and `completedAt` recorded. A succeeded job SHALL carry a media metadata summary of its source file: the container format, the duration in seconds, the overall bit rate, and the first video stream (codec, width, height, frame rate) and first audio stream (codec, channels, sample rate) when present.
+A job SHALL move from `queued` to `running` when processing begins, to `awaiting_review` when its outputs are ready for review, and to `succeeded` when it is approved, with `startedAt` and `completedAt` recorded. Once its `probe` step succeeds, a job SHALL carry a media metadata summary of its source: container format, duration in seconds, overall bit rate, and the first video stream (codec, width, height, frame rate) and first audio stream (codec, channels, sample rate) when present.
 
 #### Scenario: Job succeeds
 
 - **GIVEN** a job for an uploaded video file with a video and an audio stream
-- **WHEN** its processing completes
+- **WHEN** its outputs are ready and a signed-in user approves it
 - **THEN** the job's status is `succeeded`
 - **AND** `startedAt` and `completedAt` are set and its error message is empty
 - **AND** its metadata contains the container format, the duration, the video stream's codec, width, height and frame rate, and the audio stream's codec, channels and sample rate
@@ -37,13 +37,19 @@ A job whose processing completes SHALL move from `queued` to `running` when proc
 #### Scenario: Audio-only file succeeds
 
 - **GIVEN** a job for an uploaded audio file with no video stream
-- **WHEN** its processing completes
+- **WHEN** its outputs are ready and a signed-in user approves it
 - **THEN** the job's status is `succeeded`
 - **AND** its metadata contains the audio stream and no video stream
 
+#### Scenario: Metadata before the job ends
+
+- **GIVEN** a job whose `probe` step has succeeded and whose output steps are still running
+- **WHEN** a signed-in client requests the job
+- **THEN** the job is `running` and already carries its metadata
+
 ### Requirement: Failed processing
 
-A job whose processing fails after the system has stopped retrying SHALL end in status `failed` with `completedAt` set and a short, human-readable error message. The error message MUST NOT contain stack traces or internal details.
+A job whose processing fails after the system has stopped retrying SHALL end in status `failed` with `completedAt` set and a short, human-readable error message. The error message MUST NOT contain stack traces or internal details. When a step fails, the job's error message SHALL be that step's error message prefixed with the step's name and a colon; if several steps failed, the first in step order is used. A failed job whose `probe` step succeeded SHALL keep its metadata.
 
 #### Scenario: Job fails
 
@@ -52,15 +58,28 @@ A job whose processing fails after the system has stopped retrying SHALL end in 
 - **THEN** the job's status is `failed`
 - **AND** `completedAt` is set and the error message is a single human-readable line
 
+#### Scenario: Output step fails
+
+- **GIVEN** a job whose `preview` step fails on every attempt with the error `Transcoding failed`, while its other steps succeed
+- **WHEN** the job ends
+- **THEN** the job's status is `failed` with the error message `preview: Transcoding failed`
+- **AND** it still carries its metadata
+
 ### Requirement: Final statuses do not change
 
-Once a job is `succeeded` or `failed`, its status, error message and timestamps SHALL NOT change, even if the system repeats an earlier status update.
+Once a job is `succeeded`, `failed` or `rejected`, its status, error message, review and timestamps SHALL NOT change, even if the system repeats an earlier status update.
 
 #### Scenario: Repeated status update after completion
 
 - **GIVEN** a job with status `succeeded`
 - **WHEN** a repeated "processing started" update for that job is delivered
 - **THEN** the job's status remains `succeeded`
+
+#### Scenario: Late update after a rejection
+
+- **GIVEN** a job with status `rejected`
+- **WHEN** a repeated "outputs ready for review" update for that job is delivered
+- **THEN** the job's status remains `rejected`
 
 ### Requirement: One processing run per job
 
@@ -74,7 +93,7 @@ The system SHALL process each job in exactly one workflow run, identified by the
 
 ### Requirement: List jobs
 
-The system SHALL return all jobs via `GET /jobs` to any signed-in user, newest first, each with its id, status, error message, `createdAt`, `updatedAt`, `startedAt` and `completedAt` timestamps (ISO 8601, or null when not yet set), its source file's original filename, size in bytes and content type, and its media metadata summary (null until processing succeeds). A request without a valid access token SHALL get `401 Unauthorized`.
+The system SHALL return all jobs via `GET /jobs` to any signed-in user, newest first, each with its id, status, error message, `createdAt`, `updatedAt`, `startedAt` and `completedAt` timestamps (ISO 8601, or null when not yet set), its source file's original filename, size in bytes and content type, its media metadata summary (null until probed), and its review decision (null until reviewed). A request without a valid access token SHALL get `401 Unauthorized`.
 
 #### Scenario: Jobs listed newest first
 
@@ -104,6 +123,12 @@ The system SHALL return all jobs via `GET /jobs` to any signed-in user, newest f
 - **WHEN** a client sends `GET /jobs` without a valid access token
 - **THEN** the system responds `401 Unauthorized` and lists no jobs
 
+#### Scenario: Reviewed job
+
+- **GIVEN** a job that was rejected with the note `Audio out of sync`
+- **WHEN** a signed-in client sends `GET /jobs`
+- **THEN** the job has status `rejected` and its review shows the decision `reject`, the note and when it was made
+
 ### Requirement: Unsupported media fails without retrying
 
 A job whose source file is not readable media, or contains neither a video nor an audio stream, SHALL end in status `failed` without retrying, with the error message `Unsupported media: no audio or video stream found`.
@@ -117,7 +142,7 @@ A job whose source file is not readable media, or contains neither a video nor a
 
 ### Requirement: Jobs page
 
-The web UI SHALL provide a jobs page, for signed-in users only, that lists jobs with their status, source filename, size and a short metadata summary (duration, video resolution, codecs) and, for failed jobs, their error message. The page SHALL refresh job statuses automatically without a page reload and SHALL NOT offer controls to retry, cancel or change jobs. A signed-out visitor SHALL be sent to sign in.
+The web UI SHALL provide a jobs page, for signed-in users only, that lists jobs with their status, source filename, size and a short metadata summary (duration, video resolution, codecs) and, for failed jobs, their error message. Each listed job SHALL link to its job page. The page SHALL refresh job statuses automatically without a page reload and SHALL NOT offer controls to retry, cancel or change jobs. A signed-out visitor SHALL be sent to sign in.
 
 #### Scenario: Status updates appear without reload
 
@@ -135,6 +160,13 @@ The web UI SHALL provide a jobs page, for signed-in users only, that lists jobs 
 
 - **WHEN** a signed-in user opens the jobs page
 - **THEN** the page offers no control to retry, cancel or change a job
+- **AND** the only link in each job's row leads to that job's page
+
+#### Scenario: Open a job's page
+
+- **GIVEN** a signed-in user on the jobs page with a job listed
+- **WHEN** the user follows the job's link
+- **THEN** that job's page opens
 
 #### Scenario: Empty state
 
@@ -170,3 +202,168 @@ The jobs page SHALL offer signed-in users a form for uploading one audio or vide
 - **GIVEN** the upload request or the upload itself fails
 - **WHEN** a signed-in user submits the form
 - **THEN** the form shows a short error message and the user can try again
+
+### Requirement: Jobs wait for review
+
+A job whose outputs are ready SHALL be `awaiting_review` until a signed-in user approves or rejects it, with no time limit. A job whose output steps did not all succeed SHALL NOT wait for review; it fails as described in "Failed processing".
+
+#### Scenario: Outputs ready
+
+- **GIVEN** a job for a video file whose output steps all succeeded or were skipped
+- **WHEN** its last output step ends
+- **THEN** the job's status is `awaiting_review` and `completedAt` is not set
+
+#### Scenario: Output step failed
+
+- **GIVEN** a job whose `thumbnail` step failed
+- **WHEN** its other output steps end
+- **THEN** the job is `failed` and never `awaiting_review`
+
+### Requirement: Review a job
+
+The system SHALL accept a review decision via `POST /jobs/:id/review` from signed-in users: `approve`, or `reject` with a note of 1 to 1000 characters. It SHALL record the decision, the note and when it was made, and answer `200 OK` with the job. A job that is not `awaiting_review` SHALL get `409 Conflict`, a rejection without a note `400 Bad Request`, an unknown job `404 Not Found`, and a request without a valid access token `401 Unauthorized`.
+
+#### Scenario: Approve
+
+- **GIVEN** a job that is `awaiting_review`
+- **WHEN** a signed-in client sends `POST /jobs/<its id>/review` with decision `approve`
+- **THEN** the system responds `200 OK` with the job `succeeded`, `completedAt` set and the approval recorded
+
+#### Scenario: Reject with a note
+
+- **GIVEN** a job that is `awaiting_review`
+- **WHEN** a signed-in client sends decision `reject` with the note `Audio out of sync`
+- **THEN** the system responds `200 OK` with the job `rejected`, `completedAt` set and the note recorded
+
+#### Scenario: Reject without a note
+
+- **GIVEN** a job that is `awaiting_review`
+- **WHEN** a signed-in client sends decision `reject` with no note
+- **THEN** the system responds `400 Bad Request` and the job is still `awaiting_review`
+
+#### Scenario: Not awaiting review
+
+- **GIVEN** a job that is `running`, or one that was already approved
+- **WHEN** a signed-in client sends a review decision for it
+- **THEN** the system responds `409 Conflict` and the job is unchanged
+
+#### Scenario: Not signed in
+
+- **WHEN** a client sends `POST /jobs/<an id>/review` without a valid access token
+- **THEN** the system responds `401 Unauthorized`
+
+### Requirement: Rejected jobs
+
+A rejected job SHALL end in status `rejected` with `completedAt` set, its review note, and an empty error message. Its outputs SHALL stay available.
+
+#### Scenario: Outputs after rejection
+
+- **GIVEN** a job that was rejected
+- **WHEN** a signed-in client requests it
+- **THEN** its status is `rejected` and its thumbnail, preview and HLS stream are still available
+
+### Requirement: Get a job
+
+The system SHALL return one job via `GET /jobs/:id` to signed-in users: the job's fields as in the job list, its step records (name, status, attempt, progress, start and end times, error message) in step order, and links to its outputs where they exist. An unknown or malformed id SHALL get `404 Not Found`, and a request without a valid access token SHALL get `401 Unauthorized`.
+
+#### Scenario: Job with its steps
+
+- **GIVEN** a succeeded job for a video file
+- **WHEN** a signed-in client sends `GET /jobs/<its id>`
+- **THEN** the response contains the job, its 9 step records in step order, a thumbnail link, a preview link and the address of its HLS master playlist
+
+#### Scenario: Unknown job
+
+- **WHEN** a signed-in client sends `GET /jobs/<an id no job has>`
+- **THEN** the system responds `404 Not Found`
+
+#### Scenario: Not signed in
+
+- **WHEN** a client sends `GET /jobs/<an id>` without a valid access token
+- **THEN** the system responds `401 Unauthorized`
+
+#### Scenario: Job processed before steps existed
+
+- **GIVEN** a job that was processed before step records were introduced
+- **WHEN** a signed-in client requests it
+- **THEN** the response contains the job with an empty list of steps and no output links
+
+### Requirement: Job page
+
+The web UI SHALL provide a page for each job, for signed-in users only, that draws the job's steps as a graph following the step order, showing for each step its status, attempt, progress while running, and error message when it failed. It SHALL show the thumbnail, a player for the preview and a player for the HLS stream when they exist, and SHALL refresh without a reload until the job is `succeeded`, `failed` or `rejected`.
+
+#### Scenario: Steps shown as a graph
+
+- **GIVEN** a running job for a video file
+- **WHEN** a signed-in user opens its page
+- **THEN** the page shows each step connected to the steps it follows, with each step's status
+- **AND** as steps finish, their statuses change on the page without a reload
+
+#### Scenario: Failed step shows its error
+
+- **GIVEN** a job whose `thumbnail` step failed
+- **WHEN** a signed-in user opens its page
+- **THEN** the `thumbnail` step is shown as failed with its error message
+
+#### Scenario: Watch the outputs
+
+- **GIVEN** a succeeded job for a video file
+- **WHEN** a signed-in user opens its page
+- **THEN** the page shows the thumbnail, plays the preview, and plays the HLS stream
+
+#### Scenario: Review from the job page
+
+- **GIVEN** a job that is `awaiting_review`
+- **WHEN** a signed-in user opens its page, watches the stream and approves it
+- **THEN** the page shows the job as `succeeded` with the approval and when it was made
+
+#### Scenario: Reject needs a note
+
+- **GIVEN** a job that is `awaiting_review`
+- **WHEN** a signed-in user tries to reject it without writing a note
+- **THEN** the page asks for a note and nothing is submitted
+
+#### Scenario: Unknown job
+
+- **WHEN** a signed-in user opens the page of a job that does not exist
+- **THEN** the page says the job was not found
+
+#### Scenario: Job processed before steps existed
+
+- **GIVEN** a job that was processed before step records were introduced
+- **WHEN** a signed-in user opens its page
+- **THEN** the page shows the job and says it has no step details
+
+#### Scenario: Signed-out visitor
+
+- **WHEN** a visitor who is not signed in opens a job's page
+- **THEN** the sign-in page is shown, and after signing in the user returns to that job's page
+
+### Requirement: Jobs whose processing run ended are reconciled
+
+At least every 5 minutes, the system SHALL find jobs still `queued`, `running` or `awaiting_review` whose processing run has ended and set them to the run's outcome: `succeeded` or `rejected` as the completed run reports, `failed` with the run's error message if it failed, and `failed` with `Processing ended unexpectedly` if it was stopped or timed out. Their `running` steps SHALL become `failed` with the same message and their `pending` steps `skipped`. Jobs with no run SHALL be left unchanged.
+
+#### Scenario: Run stopped from outside
+
+- **GIVEN** a `running` job whose processing run is terminated from the workflow orchestrator's tools
+- **WHEN** at most 5 minutes have passed
+- **THEN** the job is `failed` with the error message `Processing ended unexpectedly` and `completedAt` set
+- **AND** none of its steps is `pending` or `running`
+
+#### Scenario: Status write lost after a successful run
+
+- **GIVEN** a job whose processing run completed successfully but whose last status update was never stored
+- **WHEN** at most 5 minutes have passed
+- **THEN** the job is `succeeded`
+
+#### Scenario: Job waiting for review
+
+- **GIVEN** a job that has been `awaiting_review` for a day
+- **WHEN** the reconciliation runs
+- **THEN** the job and its steps are unchanged
+
+#### Scenario: Run still in progress
+
+- **GIVEN** a `running` job whose processing run is still in progress
+- **WHEN** the reconciliation runs
+- **THEN** the job and its steps are unchanged
