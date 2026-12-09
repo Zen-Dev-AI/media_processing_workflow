@@ -230,6 +230,29 @@ Status writes retry until they succeed, so a database outage only delays them. W
 
 Its `running` steps then fail with the same message, and its `pending` steps are skipped. The worker creates the Schedule at startup, or updates it if it exists; it shows under **Schedules** in the Temporal UI.
 
+## Live Job Updates (`apps/api/src/job-events/`)
+
+The jobs page and the job page learn about changes from a server-sent event stream instead of polling:
+
+```text
+worker / API write          Postgres                  API instance               browser
+jobs, job_steps   ------>  trigger: pg_notify  ---->  PostgresJobChangeFeed  -->  GET /job-events
+(any code path)            ('job_changed', id)        (one LISTEN connection)    (one per tab)
+                                                       JobEventStreams             |
+                                                                                   v
+                                                                          refetch GET /jobs, /jobs/:id
+```
+
+- **Triggers announce every change.** Migration `0005_notify_job_changed.sql` adds `AFTER INSERT OR UPDATE` triggers on `jobs` and `job_steps` that send the job's id on the `job_changed` channel. No application code sends notifications, so no write site can forget to. Postgres sends them only when the transaction commits, and drops duplicates within one transaction.
+- **One listener per API instance.** `PostgresJobChangeFeed` listens over one dedicated connection (`createNotificationListener()` in `@repo/db`). Every instance hears every change, so a browser can be connected to any instance.
+- **The stream.** `GET /job-events` (signed in, bearer token) sends:
+  - `event: job-changed` with `{"jobId": ...}` for each change;
+  - `event: resync` when the listener has reconnected, since notifications sent while it was disconnected are lost;
+  - a `: heartbeat` comment every `JOB_EVENTS_HEARTBEAT_MS`, so idle proxies keep the connection open.
+- **Events are invalidations.** They carry only the id; pages refetch through the normal endpoints, so signed links and access rules stay in one place.
+- **Limits.** A stream ends when the access token it was opened with expires; the client refreshes and reconnects. Each instance accepts `JOB_EVENTS_MAX_STREAMS` open streams and answers 503 beyond that.
+- **Later, on AWS:** the listener needs a direct database connection (RDS Proxy pins `LISTEN` sessions), the heartbeat (15 s) must stay under the load balancer's idle timeout (60 s by default), and any response compression must skip `text/event-stream`.
+
 ## Temporal Worker (`apps/worker`)
 
 The worker is a NestJS application context (DI, config, pino logging, no HTTP server). `TemporalWorkerService` connects to Temporal on bootstrap, runs one Temporal worker per task queue (see Two task queues), creates or updates its `reconcile-jobs-<task queue>` Schedule, and stops the workers when Nest shuts down (Nest owns signal handling; the Temporal SDK's own signal handlers are disabled). A separate Temporal client (`TemporalClientModule`) serves the Schedule and the reconciler.

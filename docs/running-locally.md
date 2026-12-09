@@ -55,15 +55,17 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'
 
 The other auth settings have working defaults:
 
-| Setting             | Default     | Meaning                                                                                                      |
-| ------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `JWT_SECRET`        | (required)  | HS256 signing key, at least 32 bytes. Changing it signs everyone out within 15 minutes.                      |
-| `JWT_ISSUER`        | `media-api` | `iss` claim of access tokens.                                                                                |
-| `JWT_AUDIENCE`      | `media-web` | `aud` claim of access tokens.                                                                                |
-| `ACCESS_TOKEN_TTL`  | `15m`       | Access token lifetime (`900s`, `15m`, `1h`, ...).                                                            |
-| `REFRESH_TOKEN_TTL` | `7d`        | How long a sign-in lasts, however often it refreshes; also the refresh cookie's `Max-Age`.                   |
-| `COOKIE_SECURE`     | `true`      | Marks the refresh cookie `Secure`. Browsers accept that on `http://localhost`; see below.                    |
-| `THROTTLE_LIMIT`    | `600`       | Requests per minute per IP across the API. Sign-in and sign-up have their own limit: 5 per email per 15 min. |
+| Setting                   | Default     | Meaning                                                                                                      |
+| ------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
+| `JWT_SECRET`              | (required)  | HS256 signing key, at least 32 bytes. Changing it signs everyone out within 15 minutes.                      |
+| `JWT_ISSUER`              | `media-api` | `iss` claim of access tokens.                                                                                |
+| `JWT_AUDIENCE`            | `media-web` | `aud` claim of access tokens.                                                                                |
+| `ACCESS_TOKEN_TTL`        | `15m`       | Access token lifetime (`900s`, `15m`, `1h`, ...).                                                            |
+| `REFRESH_TOKEN_TTL`       | `7d`        | How long a sign-in lasts, however often it refreshes; also the refresh cookie's `Max-Age`.                   |
+| `COOKIE_SECURE`           | `true`      | Marks the refresh cookie `Secure`. Browsers accept that on `http://localhost`; see below.                    |
+| `THROTTLE_LIMIT`          | `600`       | Requests per minute per IP across the API. Sign-in and sign-up have their own limit: 5 per email per 15 min. |
+| `JOB_EVENTS_MAX_STREAMS`  | `100`       | Open `GET /job-events` streams per API instance; one more gets 503.                                          |
+| `JOB_EVENTS_HEARTBEAT_MS` | `15000`     | Heartbeat interval on an open stream (1000 to 30000 ms).                                                     |
 
 `COOKIE_SECURE=false` is only for opening the web app over plain HTTP on a host other than `localhost` (another machine on your network, say): browsers drop `Secure` cookies there, so you would be signed out on every reload. With it off, the cookie is named `media-refresh` instead of `__Secure-media-refresh` (browsers refuse the `__Secure-` prefix without `Secure`). Leave it on otherwise.
 
@@ -383,6 +385,16 @@ pnpm --filter @repo/web start
    ```
 
    To reject instead, send `{"decision":"reject","note":"Audio out of sync"}`; a rejection without a note gets `400`.
+
+   To watch live job updates, keep the event stream open in a second terminal (`-N` turns off curl's buffering) and upload a file:
+
+   ```bash
+   curl -N http://localhost:3001/job-events -H "authorization: Bearer $TOKEN"
+   # Expected: retry: 1000, then "event: job-changed / data: {"jobId":"..."}" for each job or step change,
+   # and ": heartbeat" every 15 s. The stream ends when the token expires (15 min).
+   ```
+
+   In PowerShell, use `curl.exe -N http://localhost:3001/job-events -H "authorization: $($auth.Authorization)"` (`Invoke-WebRequest` waits for the whole response, which never ends).
 
    **Windows (PowerShell)** (with `$auth` from above):
 
