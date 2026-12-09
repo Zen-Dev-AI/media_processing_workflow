@@ -16,6 +16,14 @@ export interface TestDb {
   db: Database;
   /** Empties the tables between tests. */
   reset: () => Promise<void>;
+  /**
+   * Listens for Postgres notifications on `channel` (e.g. 'job_changed');
+   * resolves to a function that stops listening.
+   */
+  listen: (
+    channel: string,
+    onNotify: (payload: string) => void,
+  ) => Promise<() => Promise<void>>;
   close: () => Promise<void>;
 }
 
@@ -33,6 +41,7 @@ export async function createTestDb(): Promise<TestDb> {
         sql`TRUNCATE TABLE job_steps, jobs, refresh_tokens, users RESTART IDENTITY CASCADE`,
       );
     },
+    listen: (channel, onNotify) => client.listen(channel, onNotify),
     close: () => client.close(),
   };
 }

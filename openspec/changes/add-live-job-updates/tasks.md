@@ -3,7 +3,7 @@
 ## 1. Contracts and database
 
 - [x] 1.1 Add `packages/contracts/src/job-events.ts` (event names `job-changed` and `resync`, `JobChangedEventSchema` with `jobId: z.uuid()`), export it and add the `./job-events` subpath; unit-test the schema (valid id, malformed id). Verify with `pnpm --filter @repo/contracts test`.
-- [ ] 1.2 Add a Drizzle custom migration (`drizzle-kit generate --custom`) creating `notify_job_changed()` and `AFTER INSERT OR UPDATE ... FOR EACH ROW` triggers on `jobs` and `job_steps` that call `pg_notify('job_changed', <job id>)` (D2), with a comment explaining why. Unit-test against PGlite (`createTestDb()` and `client.listen`): inserting or updating a job notifies with its id; updating a step notifies with its job's id; a guarded update that matches no row sends nothing. Apply with `pnpm db:migrate` and check `\df notify_job_changed` in psql.
+- [x] 1.2 Add a Drizzle custom migration (`drizzle-kit generate --custom`) creating `notify_job_changed()` and `AFTER INSERT OR UPDATE ... FOR EACH ROW` triggers on `jobs` and `job_steps` that call `pg_notify('job_changed', <job id>)` (D2), with a comment explaining why. Unit-test against PGlite (`createTestDb()` and `client.listen`): inserting or updating a job notifies with its id; updating a step notifies with its job's id; a guarded update that matches no row sends nothing. Apply with `pnpm db:migrate` and check `\df notify_job_changed` in psql.
 
 ## 2. API: change feed and event stream
 

@@ -36,6 +36,13 @@
       "when": 1796773661211,
       "tag": "0004_smart_red_ghost",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796836513531,
+      "tag": "0005_notify_job_changed",
+      "breakpoints": true
     }
   ]
 }
