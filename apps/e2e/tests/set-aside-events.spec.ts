@@ -159,8 +159,15 @@ test.describe('Set-aside events', () => {
     const moveStatus = page.getByTestId('set-aside-move-status');
     const empty = page.getByTestId('set-aside-empty');
 
+    // SQS's count trails the move that emptied the queue, and the page does
+    // not poll with no move running: reload until it reads empty.
     await page.goto('/set-aside-events');
-    await expect(empty).toHaveText('No upload events are set aside.');
+    await expect(async () => {
+      await page.reload();
+      await expect(empty).toHaveText('No upload events are set aside.', {
+        timeout: 3_000,
+      });
+    }).toPass({ timeout: QUEUE_SETTLE_TIMEOUT_MS });
     await expect(moveBack).toHaveCount(0);
 
     const key = await sendSetAsideEvent(randomUUID());
