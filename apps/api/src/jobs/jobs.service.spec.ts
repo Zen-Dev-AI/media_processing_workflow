@@ -1,7 +1,17 @@
 import type { MediaMetadata } from '@repo/contracts';
-import { JobListResponseSchema } from '@repo/contracts/jobs';
+import {
+  JobDetailResponseSchema,
+  JobListResponseSchema,
+} from '@repo/contracts/jobs';
+import { STEP_NAMES } from '@repo/contracts/steps';
 import { createTestDb, type TestDb } from '@repo/db/testing';
-import { insertJob } from './jobs.factory.js';
+import { NotFoundException } from '@nestjs/common';
+import {
+  fakeOutputStorage,
+  insertJob,
+  insertSteps,
+  succeededSteps,
+} from './jobs.factory.js';
 import { JobsService } from './jobs.service.js';
 
 const metadata: MediaMetadata = {
@@ -18,10 +28,11 @@ const metadata: MediaMetadata = {
 describe('JobsService', () => {
   let testDb: TestDb;
   let service: JobsService;
+  const outputs = fakeOutputStorage();
 
   beforeAll(async () => {
     testDb = await createTestDb();
-    service = new JobsService(testDb.db);
+    service = new JobsService(testDb.db, outputs);
   });
 
   afterAll(async () => {
@@ -124,5 +135,133 @@ describe('JobsService', () => {
       });
       expect(jobs.find((j) => j.id === waiting.id)?.review).toBeNull();
     });
+  });
+
+  describe('get', () => {
+    const ALL_OUTPUTS = succeededSteps(
+      'promote',
+      'probe',
+      'thumbnail',
+      'preview',
+      'hls_360p',
+      'hls_playlist',
+      'qc_review',
+    );
+
+    it('returns a succeeded video job with its 9 steps in step order and its output links', async () => {
+      const job = await insertJob(testDb.db, {
+        status: 'succeeded',
+        mediaMetadata: metadata,
+      });
+      // Inserted out of order: the response is in step order anyway.
+      await insertSteps(testDb.db, job.id, {
+        ...ALL_OUTPUTS,
+        hls_720p: { status: 'skipped' },
+        hls_1080p: { status: 'skipped' },
+        preview: {
+          status: 'succeeded',
+          attempt: 2,
+          progress: 100,
+          startedAt: new Date('2026-01-01T00:00:01.000Z'),
+          completedAt: new Date('2026-01-01T00:00:03.000Z'),
+          errorMessage: null,
+        },
+      });
+
+      const result = await service.get(job.id);
+
+      expect(JobDetailResponseSchema.parse(result)).toBeTruthy();
+      expect(result.job).toMatchObject({ id: job.id, status: 'succeeded' });
+      expect(result.job.steps.map((s) => s.name)).toEqual([...STEP_NAMES]);
+      expect(result.job.steps.find((s) => s.name === 'preview')).toEqual({
+        name: 'preview',
+        status: 'succeeded',
+        attempt: 2,
+        progress: 100,
+        startedAt: '2026-01-01T00:00:01.000Z',
+        completedAt: '2026-01-01T00:00:03.000Z',
+        errorMessage: null,
+      });
+      expect(result.job.outputs).toEqual({
+        thumbnailUrl: `https://media.example/jobs/${job.id}/outputs/thumbnail.jpg?ttl=3600`,
+        preview: {
+          url: `https://media.example/jobs/${job.id}/outputs/preview.mp4?ttl=3600`,
+          contentType: 'video/mp4',
+        },
+        hlsMasterPath: `/jobs/${job.id}/hls/master.m3u8`,
+      });
+    });
+
+    it('gives an audio-only preview the audio/mp4 type, and no thumbnail or stream', async () => {
+      const job = await insertJob(testDb.db, {
+        status: 'awaiting_review',
+        mediaMetadata: { ...metadata, video: null },
+      });
+      await insertSteps(testDb.db, job.id, {
+        ...succeededSteps('promote', 'probe', 'preview'),
+        thumbnail: { status: 'skipped' },
+        hls_360p: { status: 'skipped' },
+        hls_playlist: { status: 'skipped' },
+      });
+
+      const { outputs: links } = (await service.get(job.id)).job;
+
+      expect(links.thumbnailUrl).toBeNull();
+      expect(links.preview?.contentType).toBe('audio/mp4');
+      expect(links.hlsMasterPath).toBeNull();
+    });
+
+    it('links only outputs whose step succeeded', async () => {
+      const job = await insertJob(testDb.db, {
+        status: 'running',
+        mediaMetadata: metadata,
+      });
+      await insertSteps(testDb.db, job.id, {
+        ...succeededSteps('promote', 'probe', 'thumbnail'),
+        preview: { status: 'running', attempt: 1, progress: 40 },
+        hls_360p: {
+          status: 'failed',
+          attempt: 3,
+          errorMessage: 'Transcoding failed',
+        },
+      });
+
+      const result = await service.get(job.id);
+
+      expect(result.job.outputs).toEqual({
+        thumbnailUrl: expect.stringContaining('thumbnail.jpg') as string,
+        preview: null,
+        hlsMasterPath: null,
+      });
+      expect(result.job.steps.find((s) => s.name === 'hls_360p')).toMatchObject(
+        {
+          status: 'failed',
+          errorMessage: 'Transcoding failed',
+        },
+      );
+    });
+
+    it('returns a job processed before steps existed with no steps and no links', async () => {
+      const job = await insertJob(testDb.db, {
+        status: 'succeeded',
+        mediaMetadata: metadata,
+      });
+
+      const result = await service.get(job.id);
+
+      expect(result.job.steps).toEqual([]);
+      expect(result.job.outputs).toEqual({
+        thumbnailUrl: null,
+        preview: null,
+        hlsMasterPath: null,
+      });
+    });
+
+    it.each(['0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b', 'not-a-uuid', '1'])(
+      'throws 404 for %s',
+      async (id) => {
+        await expect(service.get(id)).rejects.toThrow(NotFoundException);
+      },
+    );
   });
 });

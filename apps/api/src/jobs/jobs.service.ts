@@ -1,11 +1,48 @@
-import { Inject, Injectable } from '@nestjs/common';
-import type { Job, JobListResponse } from '@repo/contracts/jobs';
-import { type Database, desc, type JobRecord, jobs } from '@repo/db';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import type {
+  Job,
+  JobDetailResponse,
+  JobListResponse,
+  JobOutputs,
+  Step,
+} from '@repo/contracts/jobs';
+import { STEP_NAMES, type StepName } from '@repo/contracts/steps';
+import { previewKey, thumbnailKey } from '@repo/contracts/uploads';
+import {
+  type Database,
+  desc,
+  eq,
+  type JobRecord,
+  jobs,
+  type JobStepRecord,
+  jobSteps,
+} from '@repo/db';
+import { z } from 'zod';
 import { DRIZZLE_DB } from '../db/database.module.js';
+import {
+  OUTPUT_STORAGE,
+  type OutputStorage,
+} from '../storage/output-storage.js';
+
+/** How long the output links in a job detail stay valid (design D7). */
+export const OUTPUT_LINK_TTL_SECONDS = 60 * 60;
+
+export const JOB_NOT_FOUND_MESSAGE = 'Job not found';
+
+const isUuid = (id: string) => z.uuid().safeParse(id).success;
+
+/** A job and its step records, as stored. */
+export interface JobWithSteps {
+  job: JobRecord;
+  steps: JobStepRecord[];
+}
 
 @Injectable()
 export class JobsService {
-  constructor(@Inject(DRIZZLE_DB) private readonly db: Database) {}
+  constructor(
+    @Inject(DRIZZLE_DB) private readonly db: Database,
+    @Inject(OUTPUT_STORAGE) private readonly outputs: OutputStorage,
+  ) {}
 
   async list(): Promise<JobListResponse> {
     const rows = await this.db
@@ -13,6 +50,67 @@ export class JobsService {
       .from(jobs)
       .orderBy(desc(jobs.createdAt), desc(jobs.id));
     return { jobs: rows.map(toJob) };
+  }
+
+  /** `GET /jobs/:id` (design D8). */
+  async get(id: string): Promise<JobDetailResponse> {
+    const { job, steps } = await this.findWithSteps(id);
+    const succeeded = new Set(
+      steps.filter((s) => s.status === 'succeeded').map((s) => s.name),
+    );
+    return {
+      job: {
+        ...toJob(job),
+        steps: steps.map(toStep),
+        outputs: await this.outputLinks(job, succeeded),
+      },
+    };
+  }
+
+  /**
+   * The job and its steps in step order. Throws 404 for an unknown id and
+   * for one that is not a UUID, so ids are not told apart by format.
+   */
+  async findWithSteps(id: string): Promise<JobWithSteps> {
+    if (!isUuid(id)) {
+      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
+    }
+    const [job] = await this.db.select().from(jobs).where(eq(jobs.id, id));
+    if (!job) {
+      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
+    }
+    const steps = await this.db
+      .select()
+      .from(jobSteps)
+      .where(eq(jobSteps.jobId, id));
+    steps.sort(
+      (a, b) => STEP_NAMES.indexOf(a.name) - STEP_NAMES.indexOf(b.name),
+    );
+    return { job, steps };
+  }
+
+  /** Links only for outputs whose step succeeded. */
+  private async outputLinks(
+    job: JobRecord,
+    succeeded: Set<StepName>,
+  ): Promise<JobOutputs> {
+    const sign = (key: string) =>
+      this.outputs.signReadUrl(key, OUTPUT_LINK_TTL_SECONDS);
+    return {
+      thumbnailUrl: succeeded.has('thumbnail')
+        ? await sign(thumbnailKey(job.id))
+        : null,
+      preview: succeeded.has('preview')
+        ? {
+            url: await sign(previewKey(job.id)),
+            // As the worker stored it: H.264/AAC for video, AAC for audio.
+            contentType: job.mediaMetadata?.video ? 'video/mp4' : 'audio/mp4',
+          }
+        : null,
+      hlsMasterPath: succeeded.has('hls_playlist')
+        ? `/jobs/${job.id}/hls/master.m3u8`
+        : null,
+    };
   }
 }
 
@@ -41,5 +139,17 @@ export function toJob(row: JobRecord): Job {
             reviewedAt: row.reviewedAt.toISOString(),
           }
         : null,
+  };
+}
+
+function toStep(row: JobStepRecord): Step {
+  return {
+    name: row.name,
+    status: row.status,
+    attempt: row.attempt,
+    progress: row.progress,
+    startedAt: row.startedAt?.toISOString() ?? null,
+    completedAt: row.completedAt?.toISOString() ?? null,
+    errorMessage: row.errorMessage,
   };
 }
