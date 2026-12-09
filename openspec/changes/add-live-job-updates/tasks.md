@@ -29,7 +29,7 @@
 
   Run `pnpm test:e2e` and verify it passes.
 
-- [ ] 4.2 Update `docs/testing.md` with what the live-update tests cover and how the fallback test blocks the stream.
+- [x] 4.2 Update `docs/testing.md` with what the live-update tests cover and how the fallback test blocks the stream.
 
 ## 5. Verification
 

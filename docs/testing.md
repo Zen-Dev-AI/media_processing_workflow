@@ -79,6 +79,12 @@ Playwright tests live in `apps/e2e/tests/` and are configured in `apps/e2e/playw
   - **Clean start:** before each test, `moveAllBack` empties anything an earlier run left (each such event is handled and dropped, as its upload does not exist).
   - **Run time:** the two tests take about 2 to 4 minutes of the suite's total.
 
+- **Live update tests (`tests/live-updates.spec.ts`):**
+  - **API:** `GET /job-events` answers 401 without a token. With one, an upload sends `job-changed` events naming its job. The stream never ends, so the test reads it with Node's `fetch` and aborts it, not with Playwright's request client, which waits for the whole body.
+  - **Job page:** follows a job to `awaiting_review`, then stays quiet for 7 s, with no requests for the job where polling would make three. An approval made through the API then shows as `succeeded`.
+  - **Fallback:** `page.route('**/job-events', (route) => route.abort())` blocks the stream, and the same job page still reaches `awaiting_review` and `succeeded`, now by polling (at least two requests in the 7 s).
+  - The suite's database gets the `notify_job_changed` triggers from the migrations like any other schema change; the worker needs nothing new.
+
 ### Running E2E Tests Locally
 
 1. Make sure FFmpeg is installed (`ffprobe -version` works) and you are signed in to AWS (`aws sts get-caller-identity` works; if not, run `aws sso login`). If your profile is not the default one, set `AWS_PROFILE` (or `E2E_AWS_PROFILE`) in the shell.
