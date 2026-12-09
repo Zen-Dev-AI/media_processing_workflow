@@ -101,7 +101,7 @@ Notifications are not stored, so two kinds of gap are covered:
 
 ### D7. Streams end when their token expires
 
-- **How:** the auth guard verifies the token. The handler reads the token's `exp` claim (it must be exposed on the request alongside the user) and ends the stream at that time.
+- **How:** the global auth guard verifies the token. `JwtBearerProvider` returns the verified claims as the session, so the handler reads `exp` with `@CurrentSession()` and ends the stream at that time. No guard change is needed.
 - **The client's side:** it reconnects, refreshing the token first if needed (D9).
 - **Why:** without this, a stream opened with a token outlives the token, and a session ended by sign-out or expiry would keep receiving events.
 - **Alternative:** checking the token on every event. It does not catch a quiet stream, and the expiry time is already known.
