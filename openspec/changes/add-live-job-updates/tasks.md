@@ -17,7 +17,7 @@
 
 - [x] 3.1 Add an SSE text parser (`apps/web/src/api/sse.ts`: chunks in, `{ event, data }` out; comments, multi-line data, split chunks, `\r\n`) with unit tests.
 - [x] 3.2 Add `apps/web/src/api/job-events.ts`: a fetch-based stream with the bearer token, parsing events with `@repo/contracts/job-events`; reference-counted sharing; state via `useSyncExternalStore`; 401 refresh then reconnect; backoff 1-30 s with jitter, reset after an open; a 45 s silence watchdog (D9). Unit-test the backoff schedule and the reconnect and watchdog logic with fake timers and a stubbed `fetch`.
-- [ ] 3.3 Add `useJobEventStream()`, which on `job-changed` invalidates the jobs list and that job's detail, batched for 250 ms with `cancelRefetch: false`, and on `resync` or a reopen invalidates all job queries (D5, D8). Make `jobsQueryOptions` and `jobDetailQueryOptions` take the stream state, polling only while it is not open. Unit-test the refetch-interval functions and the batching.
+- [x] 3.3 Add `useJobEventStream()`, which on `job-changed` invalidates the jobs list and that job's detail, batched for 250 ms with `cancelRefetch: false`, and on `resync` or a reopen invalidates all job queries (D5, D8). Make `jobsQueryOptions` and `jobDetailQueryOptions` take the stream state, polling only while it is not open. Unit-test the refetch-interval functions and the batching.
 - [ ] 3.4 Use the hook on the jobs page and the job page. Check in the browser against dev: a new upload and its steps update both pages with no fixed-interval `GET /jobs` requests in the network log; stopping the API makes the pages poll again, and restarting it reconnects.
 
 ## 4. End-to-end tests

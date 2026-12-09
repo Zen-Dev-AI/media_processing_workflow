@@ -15,7 +15,11 @@ import { api } from './client';
 // UI makes to a job is its review. Responses are parsed against
 // @repo/contracts.
 
-/** How often the jobs list and a job page refresh (design D9, D11). */
+/**
+ * How often the jobs list and a job page refresh while the job event stream
+ * is not open (add-processing-pipeline D9, D11; add-live-job-updates D9).
+ * While it is open, events trigger the refetches instead.
+ */
 export const JOBS_REFETCH_INTERVAL_MS = 2000;
 
 export const jobKeys = {
@@ -29,14 +33,21 @@ export async function listJobs(): Promise<Job[]> {
   return JobListResponseSchema.parse(data).jobs;
 }
 
-// Polls while the page is open; TanStack Query pauses polling while the tab
-// is hidden. Jobs can be created elsewhere at any time, so polling does not
-// stop when every listed job is final.
-export const jobsQueryOptions = () =>
+/**
+ * How often the jobs list refetches: never while the event stream is open
+ * (`live`), every 2 s otherwise. Jobs can be created elsewhere at any time,
+ * so polling does not stop when every listed job is final.
+ */
+export function jobsRefetchInterval(live: boolean): number | false {
+  return live ? false : JOBS_REFETCH_INTERVAL_MS;
+}
+
+// TanStack Query pauses polling while the tab is hidden.
+export const jobsQueryOptions = (live = false) =>
   queryOptions({
     queryKey: jobKeys.list(),
     queryFn: listJobs,
-    refetchInterval: JOBS_REFETCH_INTERVAL_MS,
+    refetchInterval: jobsRefetchInterval(live),
   });
 
 /** Thrown by `getJob` when the API answers 404. */
@@ -60,24 +71,27 @@ export async function getJob(id: string): Promise<JobDetail> {
 }
 
 /**
- * How often a job page refetches: every 2 s until the job is final.
- * `awaiting_review` is not final, so a decision made elsewhere shows up.
- * Before the first answer (`undefined`) it polls too.
+ * How often a job page refetches: never while the event stream is open
+ * (`live`), otherwise every 2 s until the job is final. `awaiting_review` is
+ * not final, so a decision made elsewhere shows up. Before the first answer
+ * (`undefined`) it polls too.
  */
 export function jobDetailRefetchInterval(
   status: JobStatus | undefined,
+  live = false,
 ): number | false {
+  if (live) return false;
   return status && isFinalJobStatus(status) ? false : JOBS_REFETCH_INTERVAL_MS;
 }
 
-export const jobDetailQueryOptions = (id: string) =>
+export const jobDetailQueryOptions = (id: string, live = false) =>
   queryOptions({
     queryKey: jobKeys.detail(id),
     queryFn: () => getJob(id),
     refetchInterval: (query) =>
       query.state.error instanceof JobNotFoundError
         ? false
-        : jobDetailRefetchInterval(query.state.data?.status),
+        : jobDetailRefetchInterval(query.state.data?.status, live),
     // An unknown job stays unknown: no retries.
     retry: (failureCount, error) =>
       !(error instanceof JobNotFoundError) && failureCount < 3,

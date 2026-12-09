@@ -5,6 +5,7 @@ import {
   JOBS_REFETCH_INTERVAL_MS,
   jobDetailRefetchInterval,
   JobNotFoundError,
+  jobsRefetchInterval,
 } from './jobs';
 
 const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
@@ -54,6 +55,23 @@ describe('jobDetailRefetchInterval', () => {
       expect(jobDetailRefetchInterval(status)).toBe(false);
     },
   );
+
+  it.each(['queued', 'running', 'awaiting_review', undefined] as const)(
+    'does not poll a %s job while the event stream is open',
+    (status) => {
+      expect(jobDetailRefetchInterval(status, true)).toBe(false);
+    },
+  );
+});
+
+describe('jobsRefetchInterval', () => {
+  it('polls every 2 s while the event stream is not open', () => {
+    expect(jobsRefetchInterval(false)).toBe(JOBS_REFETCH_INTERVAL_MS);
+  });
+
+  it('does not poll while the event stream is open', () => {
+    expect(jobsRefetchInterval(true)).toBe(false);
+  });
 });
 
 describe('getJob', () => {
