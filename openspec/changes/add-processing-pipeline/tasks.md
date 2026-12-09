@@ -205,7 +205,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify the tests pass.
 
-- [ ] 8.3 Add `tests/set-aside-events.spec.ts`, with a helper that sends an S3 event straight to the e2e DLQ (SSO profile, like `sendUploadEvent`). Cover:
+- [x] 8.3 Add `tests/set-aside-events.spec.ts`, with a helper that sends an S3 event straight to the e2e DLQ (SSO profile, like `sendUploadEvent`). Cover:
   - listing shows the event's upload key and leaves the count unchanged;
   - redrive moves it back, and an event for an upload whose job exists creates no second job;
   - a second redrive while one runs gets 409 (if the move finishes too fast to observe, cover 409 in unit tests only and note it in docs/testing.md);
