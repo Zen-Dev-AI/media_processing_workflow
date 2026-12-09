@@ -223,7 +223,7 @@ describe('S3MediaStorage outputs', () => {
       `${prefix}index.m3u8`,
       'application/vnd.apple.mpegurl',
     ]);
-    expect(stored.slice(0, -1).sort()).toEqual(
+    expect(stored.slice(0, -1).sort(([a], [b]) => a.localeCompare(b))).toEqual(
       [0, 1, 2, 3, 4, 5].map((i) => [
         `${prefix}segment_0000${i}.ts`,
         'video/mp2t',
