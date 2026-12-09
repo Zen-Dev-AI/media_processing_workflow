@@ -33,7 +33,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-svh flex-col">
       <header className="border-b bg-background">
-        <nav className="mx-auto flex h-14 max-w-2xl items-center gap-6 px-4">
+        <nav className="mx-auto flex h-14 max-w-5xl items-center gap-6 px-4">
           <Link to="/" className="font-semibold">
             Starter
           </Link>
@@ -61,7 +61,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         </nav>
       </header>
-      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-10">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10">
         {children}
       </main>
     </div>

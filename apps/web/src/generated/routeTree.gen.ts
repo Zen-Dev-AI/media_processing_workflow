@@ -14,6 +14,7 @@ import { Route as homeIndexRouteImport } from './../pages/(home)/index'
 import { Route as SignInIndexRouteImport } from './../pages/sign-in/index'
 import { Route as SignUpIndexRouteImport } from './../pages/sign-up/index'
 import { Route as SignedInJobsIndexRouteImport } from './../pages/_signed-in/jobs/index'
+import { Route as SignedInJobsJobIdIndexRouteImport } from './../pages/_signed-in/jobs/$jobId/index'
 
 const SignedInRouteRoute = SignedInRouteRouteImport.update({
   id: '/_signed-in',
@@ -39,18 +40,25 @@ const SignedInJobsIndexRoute = SignedInJobsIndexRouteImport.update({
   path: '/jobs/',
   getParentRoute: () => SignedInRouteRoute,
 } as any)
+const SignedInJobsJobIdIndexRoute = SignedInJobsJobIdIndexRouteImport.update({
+  id: '/jobs/$jobId/',
+  path: '/jobs/$jobId/',
+  getParentRoute: () => SignedInRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof homeIndexRoute
   '/sign-in/': typeof SignInIndexRoute
   '/sign-up/': typeof SignUpIndexRoute
   '/jobs/': typeof SignedInJobsIndexRoute
+  '/jobs/$jobId/': typeof SignedInJobsJobIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof homeIndexRoute
   '/sign-in': typeof SignInIndexRoute
   '/sign-up': typeof SignUpIndexRoute
   '/jobs': typeof SignedInJobsIndexRoute
+  '/jobs/$jobId': typeof SignedInJobsJobIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -59,12 +67,13 @@ export interface FileRoutesById {
   '/sign-in/': typeof SignInIndexRoute
   '/sign-up/': typeof SignUpIndexRoute
   '/_signed-in/jobs/': typeof SignedInJobsIndexRoute
+  '/_signed-in/jobs/$jobId/': typeof SignedInJobsJobIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/sign-in/' | '/sign-up/' | '/jobs/'
+  fullPaths: '/' | '/sign-in/' | '/sign-up/' | '/jobs/' | '/jobs/$jobId/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/sign-in' | '/sign-up' | '/jobs'
+  to: '/' | '/sign-in' | '/sign-up' | '/jobs' | '/jobs/$jobId'
   id:
     | '__root__'
     | '/_signed-in'
@@ -72,6 +81,7 @@ export interface FileRouteTypes {
     | '/sign-in/'
     | '/sign-up/'
     | '/_signed-in/jobs/'
+    | '/_signed-in/jobs/$jobId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -118,15 +128,24 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignedInJobsIndexRouteImport
       parentRoute: typeof SignedInRouteRoute
     }
+    '/_signed-in/jobs/$jobId/': {
+      id: '/_signed-in/jobs/$jobId/'
+      path: '/jobs/$jobId'
+      fullPath: '/jobs/$jobId/'
+      preLoaderRoute: typeof SignedInJobsJobIdIndexRouteImport
+      parentRoute: typeof SignedInRouteRoute
+    }
   }
 }
 
 interface SignedInRouteRouteChildren {
   SignedInJobsIndexRoute: typeof SignedInJobsIndexRoute
+  SignedInJobsJobIdIndexRoute: typeof SignedInJobsJobIdIndexRoute
 }
 
 const SignedInRouteRouteChildren: SignedInRouteRouteChildren = {
   SignedInJobsIndexRoute: SignedInJobsIndexRoute,
+  SignedInJobsJobIdIndexRoute: SignedInJobsJobIdIndexRoute,
 }
 
 const SignedInRouteRouteWithChildren = SignedInRouteRoute._addFileChildren(

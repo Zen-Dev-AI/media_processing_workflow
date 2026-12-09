@@ -153,7 +153,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify unit tests cover the poll interval function (polls while `queued` or `running`, stops when final) and response parsing.
 
-- [ ] 7.2 Add the job page `pages/_signed-in/jobs/$jobId/` (D9):
+- [x] 7.2 Add the job page `pages/_signed-in/jobs/$jobId/` (D9):
   - a React Flow graph with fixed positions from a layout constant;
   - a custom step node (label, status badge, attempt above 1, progress bar, error);
   - dragging and connecting off;

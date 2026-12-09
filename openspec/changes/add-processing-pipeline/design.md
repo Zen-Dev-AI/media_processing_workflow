@@ -289,9 +289,9 @@ Route `pages/_signed-in/jobs/$jobId/index.tsx`, with page-only code in its `comp
   - A 404 shows "Job not found".
 - **Graph:**
   - **Nodes and edges:** `@xyflow/react`, with nodes and edges built from `STEP_NAMES` and `STEP_EDGES`.
-  - **Layout:** fixed, in four columns: promote, probe, the five output steps stacked, then `hls_playlist`. Positions come from a small layout constant, not an auto-layout library, because the graph never changes shape.
+  - **Layout:** fixed, in five columns: promote, probe, the five output steps stacked, `hls_playlist`, then `qc_review`. Positions come from a small layout constant, not an auto-layout library, because the graph never changes shape. The app's content column widens from `max-w-2xl` to `max-w-5xl` so the graph is readable without zooming out.
   - **Node content:** a custom node type shows the label, a status badge, the attempt when above 1, a progress bar while running, and the error message when failed.
-  - **Interaction:** dragging and connecting are off; `fitView` on load.
+  - **Interaction:** dragging, connecting and selecting are off; `fitView` on load. React Flow 13 has no `colorMode` prop: its stylesheet uses CSS `light-dark()` and follows the page's color scheme.
   - Version 13 is newer than the versions this design was written against, so the spike checks the current API and CSS import (D12).
 - **Media:**
   - thumbnail `<img>`;
