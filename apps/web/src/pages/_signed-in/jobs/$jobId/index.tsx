@@ -4,6 +4,7 @@ import { jobDetailQueryOptions, JobNotFoundError } from '~/api/jobs';
 import { Button } from '~/components/ui/button';
 import { JobOutputs } from './components/job-outputs';
 import { JobSummary } from './components/job-summary';
+import { ReviewPanel, ReviewResult } from './components/review-panel';
 import { StepGraph } from './components/step-graph';
 
 export const Route = createFileRoute('/_signed-in/jobs/$jobId/')({
@@ -49,7 +50,16 @@ function JobPage() {
       {jobQuery.data && (
         <>
           <JobSummary job={jobQuery.data} />
-          <JobOutputs outputs={jobQuery.data.outputs} />
+          {jobQuery.data.review && (
+            <ReviewResult review={jobQuery.data.review} />
+          )}
+          {jobQuery.data.status === 'awaiting_review' ? (
+            <ReviewPanel job={jobQuery.data}>
+              <JobOutputs outputs={jobQuery.data.outputs} />
+            </ReviewPanel>
+          ) : (
+            <JobOutputs outputs={jobQuery.data.outputs} />
+          )}
           {jobQuery.data.steps.length > 0 ? (
             <StepGraph steps={jobQuery.data.steps} />
           ) : (

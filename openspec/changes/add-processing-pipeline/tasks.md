@@ -176,7 +176,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 - [ ] 7.5 Update `docs/running-locally.md` (the browser walkthrough: open a job, watch the graph, play the outputs, the set-aside events page) and `AGENTS.md` if the web layout rules need the new page folders. Verify the walkthrough steps match the app.
 
-- [ ] 7.6 Add the review panel to the job page (D9, D13): while the job is `awaiting_review`, the stream (or the audio preview), the metadata, Approve, and Reject with a required note (the form refuses an empty note); after a decision, the decision, note and time; status badges for `awaiting_review` and `rejected` on both pages. Verify a unit test of the form's note rule, and in the browser against dev that approving and rejecting a job each end it as specified and the panel then shows the decision.
+- [x] 7.6 Add the review panel to the job page (D9, D13): while the job is `awaiting_review`, the stream (or the audio preview), the metadata, Approve, and Reject with a required note (the form refuses an empty note); after a decision, the decision, note and time; status badges for `awaiting_review` and `rejected` on both pages. Verify a unit test of the form's note rule, and in the browser against dev that approving and rejecting a job each end it as specified and the panel then shows the decision.
 
 ## 8. End-to-end tests
 
