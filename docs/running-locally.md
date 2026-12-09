@@ -218,7 +218,7 @@ This builds `@repo/infra`, runs `cdk deploy MediaIngestion-dev`, writes the stac
 
 #### Sync env files
 
-`pnpm infra:env dev` rewrites only the managed keys (`AWS_REGION`, `AWS_PROFILE`, `AWS_ROLE_ARN`, `INGEST_BUCKET`, `INGEST_QUEUE_URL`, `MEDIA_BUCKET`) from `infra/cdk-outputs.json`, in place, and leaves every other line alone. Run it after switching profiles or if you edited those keys by hand. Restart `pnpm dev` afterwards.
+`pnpm infra:env dev` rewrites only the managed keys (`AWS_REGION`, `AWS_PROFILE`, `AWS_ROLE_ARN`, `INGEST_BUCKET`, `INGEST_QUEUE_URL`, `INGEST_DLQ_URL`, `MEDIA_BUCKET`) from `infra/cdk-outputs.json`, in place, and leaves every other line alone. Run it after switching profiles or if you edited those keys by hand. Restart `pnpm dev` afterwards.
 
 #### Check the roles
 

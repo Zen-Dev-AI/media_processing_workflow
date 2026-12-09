@@ -4,6 +4,7 @@ import { EnvSchema } from './env.schema.js';
 // The settings every parse needs; the auth tests vary only their own keys.
 const base = {
   INGEST_BUCKET: 'ingest-bucket',
+  MEDIA_BUCKET: 'media-bucket',
   INGEST_QUEUE_URL: 'https://sqs.us-east-1.amazonaws.com/000000000000/q',
   JWT_SECRET: 'x'.repeat(32),
 };

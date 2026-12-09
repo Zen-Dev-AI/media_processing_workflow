@@ -211,7 +211,7 @@ Its implementation is `FfmpegMediaTranscoder`, which spawns `FFMPEG_PATH` (defau
 - `signReadUrl(key, ttlSeconds)`;
 - `readText(key)` for playlists.
 
-Its S3 implementation is `S3OutputStorage`. Unit tests fake it, and the S3 implementation is tested with a stubbed `S3Client.send`, as the existing storage classes are.
+Its S3 implementation is `S3OutputStorage`, which reads the bucket name from a new API setting, `MEDIA_BUCKET` (written by `pnpm infra:env` and the e2e setup), and refuses any key outside `jobs/*/outputs/`. Unit tests fake it, and the S3 implementation is tested with a stubbed `S3Client.send`, as the existing storage classes are.
 
 **`GET /jobs/:id`:**
 

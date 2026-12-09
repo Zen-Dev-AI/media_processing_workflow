@@ -106,6 +106,7 @@ export function apiAwsEnv(stage: E2eStage): Record<string, string> {
     AWS_ROLE_SESSION_NAME: 'media-e2e-api',
     INGEST_BUCKET: stage.ingestBucket,
     INGEST_QUEUE_URL: stage.ingestQueueUrl,
+    MEDIA_BUCKET: stage.mediaBucket,
   };
 }
 

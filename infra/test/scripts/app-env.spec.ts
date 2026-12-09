@@ -27,6 +27,7 @@ describe('appEnvFor', () => {
         INGEST_BUCKET: 'dev-ingest',
         INGEST_QUEUE_URL: QUEUE_URL,
         INGEST_DLQ_URL: `${QUEUE_URL}-dlq`,
+        MEDIA_BUCKET: 'dev-media',
       },
       worker: {
         AWS_REGION: 'us-east-1',

@@ -40,6 +40,8 @@ export const EnvSchema = z.object({
   INGEST_BUCKET: z.string().min(1),
   /** SQS queue that receives the landing bucket's upload events. */
   INGEST_QUEUE_URL: z.url(),
+  /** Long-term bucket holding job outputs, read through signed links. */
+  MEDIA_BUCKET: z.string().min(1),
   /** Set to false to run the API without polling for upload events. */
   INGESTION_ENABLED: z.stringbool().default(true),
   /** Deliveries of one upload event before its job is marked failed. */

@@ -38,6 +38,9 @@ importers:
       '@aws-sdk/s3-presigned-post':
         specifier: ^3.1186.0
         version: 3.1186.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: ^3.1186.0
+        version: 3.1186.0
       '@nestjs/authentication':
         specifier: 1.0.0
         version: 1.0.0(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.6.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)

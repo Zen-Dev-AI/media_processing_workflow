@@ -129,7 +129,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 6. API
 
-- [ ] 6.1 Add `OUTPUT_STORAGE`/`OutputStorage` and `S3OutputStorage` (`signReadUrl`, `readText`) (D7). Verify unit tests with a stubbed `S3Client.send` check:
+- [x] 6.1 Add `OUTPUT_STORAGE`/`OutputStorage` and `S3OutputStorage` (`signReadUrl`, `readText`) (D7). Verify unit tests with a stubbed `S3Client.send` check:
   - signed GET links for output keys with a 1-hour expiry;
   - reading text.
 - [ ] 6.2 Add `GET /jobs/:id` (D8). It returns `JobDetailResponse`, with steps in `STEP_NAMES` order and outputs only for succeeded steps. The preview content type comes from the metadata. An unknown or non-UUID id gets 404. Verify the jobs service and controller tests cover every scenario in specs/jobs "Get a job" (including `steps: []` for a job without step rows) and the 401 without a token.

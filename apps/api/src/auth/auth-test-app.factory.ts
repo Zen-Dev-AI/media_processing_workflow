@@ -26,6 +26,7 @@ export const TEST_JWT_SECRET = 'test-secret-that-is-at-least-32-bytes-long';
 export const TEST_ENV = {
   NODE_ENV: 'test',
   INGEST_BUCKET: 'ingest-bucket',
+  MEDIA_BUCKET: 'media-bucket',
   INGEST_QUEUE_URL: 'https://sqs.us-east-1.amazonaws.com/000000000000/q',
   JWT_SECRET: TEST_JWT_SECRET,
 };

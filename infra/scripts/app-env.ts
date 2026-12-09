@@ -58,6 +58,7 @@ export function appEnvFor(
       INGEST_BUCKET: get('IngestBucketName'),
       INGEST_QUEUE_URL: get('IngestQueueUrl'),
       INGEST_DLQ_URL: get('IngestDlqUrl'),
+      MEDIA_BUCKET: get('MediaBucketName'),
     },
     worker: {
       ...shared,
