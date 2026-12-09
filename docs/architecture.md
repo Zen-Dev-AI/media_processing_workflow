@@ -58,7 +58,7 @@ Every API route requires a signed-in user unless it is marked `@Public()`. Sign-
                                                      Secure, SameSite=Strict, Path=/auth/token, 7 days)
  keeps accessToken in memory only
 
- GET /jobs, POST /uploads, GET /auth/me
+ GET /jobs[/:id], POST /uploads, GET /auth/me, ...
    Authorization: Bearer <accessToken>     ----->  global guard: valid JWT + user exists, else 401
 
  on 401 (token expired, every 15 min):
@@ -168,9 +168,53 @@ promote --> probe --+--> thumbnail ---------------------------+
 
 Transcodes are slow and CPU-heavy, so they get their own queue and a small limit: ten uploads at once queue their transcodes instead of starting forty ffmpeg processes. They heartbeat every second, so a crashed worker is noticed within a minute (`heartbeatTimeout`) rather than at the hour-long `startToCloseTimeout`.
 
+### Job detail, signed links and HLS playlists (`apps/api/src/jobs/`)
+
+| Route                                     | Answers                                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /jobs/:id`                           | The job, its step records in step order, and output links (only for outputs whose step succeeded) |
+| `GET /jobs/:id/hls/master.m3u8`           | The stored master playlist, unchanged                                                             |
+| `GET /jobs/:id/hls/:rendition/index.m3u8` | The rendition playlist with every segment line replaced by a signed link                          |
+| `POST /jobs/:id/review`                   | Approves or rejects the job (see Review gate); answers with the job                               |
+
+- **Signed links.** The browser fetches outputs straight from S3, never through the API. The thumbnail and preview links in `GET /jobs/:id` are GET links signed for one hour by `OutputStorage` (`S3OutputStorage`, as ApiRole, which may read only `jobs/*/outputs/*`). A link works only while its signer may read the object, which is why ApiRole has `ReadJobOutputs`.
+- **Why the API rewrites playlists.** A signed link covers one object. A player resolves the segment names in a playlist relative to the playlist's own URL and loses the signature, so a signed playlist link alone cannot play. The API therefore serves the playlists itself: the master playlist's relative entries (`360p/index.m3u8`) resolve to the rendition route, and the rendition route returns each segment as its own signed link. Segment bytes still come straight from S3. Playlists are sent with `Cache-Control: no-store` because they contain short-lived links.
+- **404 from the step records.** The playlist routes answer 404 unless `hls_playlist` and the asked rendition succeeded. The check reads Postgres, not S3, so ApiRole needs no `s3:ListBucket`.
+- **Unknown and malformed ids** both get 404, so the API does not reveal which ids are well-formed.
+
 ### Review gate
 
 When the outputs are ready the job becomes `awaiting_review` and the run waits, with no deadline, for a `submitReview` Workflow Update carrying `approve` or `reject` (a reject needs a note). The Update's validator refuses a decision before the outputs are ready or after one was accepted (`NotAwaitingReview`) and a rejection without a note (`NoteRequired`), so a refused Update never reaches the workflow's history. Approval ends the job `succeeded`; rejection ends it `rejected` and completes the run (a rejection is a decision, not an error).
+
+`POST /jobs/:id/review` validates the body (`ReviewRequestSchema`), then `JobReviewer` sends the Update with the signed-in user's id and waits (10 s at most) until the workflow has recorded the decision, so the response is the workflow's own answer:
+
+| Outcome                                                        | Response                                          |
+| -------------------------------------------------------------- | ------------------------------------------------- |
+| Recorded                                                       | `200` with the job, now `succeeded` or `rejected` |
+| Body invalid, or a rejection without a note                    | `400`                                             |
+| Unknown job                                                    | `404`                                             |
+| Refused: not awaiting review, or the run has already completed | `409 The job is not awaiting review`              |
+| Temporal unreachable or too slow                               | `503 Could not record the review, try again`      |
+
+### Set-aside events (`apps/api/src/set-aside-events/`)
+
+An upload event that fails on every attempt (10 receives) is moved by SQS to the dead-letter queue: it is set aside, not lost. The API can show and redrive them:
+
+```text
+ GET /ingestion/set-aside-events          GetQueueAttributes (count)
+                                          ReceiveMessage, VisibilityTimeout=0, never deleted (peek, up to 10)
+                                          ListMessageMoveTasks (latest move)
+                                          --> { count, events[{ messageId, uploadKey, firstReceivedAt, receiveCount }], move }
+
+ POST /ingestion/set-aside-events/redrive StartMessageMoveTask  DLQ --> upload event queue (both named)
+                                          --> 202, or 409 while a move is running
+                                          the consumer then handles each event as a new delivery
+```
+
+- **Looking without taking.** Receiving with a zero visibility timeout leaves each message visible, so listing changes nothing about how it is handled later. One receive can return the same message more than once, so the list is de-duplicated by message id. Each look still raises the message's receive count, so the count shown includes views.
+- **SQS's own redrive.** A message move task moves every message back, at SQS's pace, and reports its progress; the API only starts it and reads its status. Both queues are named explicitly: without a destination, SQS returns messages to the queue they came from and fails for messages put on the DLQ directly. Queue ARNs are derived from the queue URLs.
+- **Idempotent consumer.** Redriven events reach the normal consumer, which creates at most one job per upload, so a redrive after an outage creates the missing jobs and changes nothing else.
+- **Approximate counts.** SQS's message count lags a few seconds behind new arrivals, so a just-set-aside event may be missing from the listing for a moment.
 
 ### Reconciler
 
