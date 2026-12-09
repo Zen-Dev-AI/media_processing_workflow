@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import {
+  Inject,
   Injectable,
   Logger,
   type OnApplicationBootstrap,
@@ -8,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { transcodeTaskQueue } from '@repo/contracts/processing';
+import type { Client } from '@temporalio/client';
+import type { Duration } from '@temporalio/common';
 import {
   DefaultLogger,
   type LogEntry,
@@ -15,11 +18,17 @@ import {
   Runtime,
   Worker,
 } from '@temporalio/worker';
-import type { JobActivities } from '../activities/activities.js';
+import type {
+  JobActivities,
+  ReconcileActivitiesApi,
+} from '../activities/activities.js';
 import { JobStatusActivities } from '../activities/job-status.activities.js';
 import { MediaActivities } from '../activities/media.activities.js';
 import { OutputActivities } from '../activities/output.activities.js';
 import type { EnvConfig } from '../config/env.schema.js';
+import { upsertReconcileSchedule } from '../reconcile/reconcile-schedule.js';
+import { ReconcileActivities } from '../reconcile/reconcile.activities.js';
+import { TEMPORAL_CLIENT } from './temporal-client.module.js';
 
 /**
  * Hosts the Temporal worker inside the Nest application context (design D6).
@@ -41,6 +50,8 @@ export class TemporalWorkerService
     private readonly jobStatus: JobStatusActivities,
     private readonly media: MediaActivities,
     private readonly outputs: OutputActivities,
+    private readonly reconcile: ReconcileActivities,
+    @Inject(TEMPORAL_CLIENT) private readonly client: Client,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -92,6 +103,15 @@ export class TemporalWorkerService
         }),
       ),
     );
+    // The env schema only accepts values like `2m`, which are Durations.
+    const interval = this.config.get('RECONCILE_INTERVAL', {
+      infer: true,
+    }) as Duration;
+    const schedule = await upsertReconcileSchedule(this.client, {
+      taskQueue,
+      interval,
+    });
+    this.logger.log(`Schedule reconcile-jobs ${schedule}: every ${interval}`);
     this.logger.log(
       `Polling task queues "${taskQueue}" and "${transcodeQueue}" (${concurrency} transcodes at once) in namespace "${namespace}" on ${address}`,
     );
@@ -115,7 +135,7 @@ export class TemporalWorkerService
     await this.connection?.close();
   }
 
-  private activities(): JobActivities {
+  private activities(): JobActivities & ReconcileActivitiesApi {
     return {
       markRunning: this.jobStatus.markRunning.bind(this.jobStatus),
       markFailed: this.jobStatus.markFailed.bind(this.jobStatus),
@@ -131,6 +151,10 @@ export class TemporalWorkerService
       createPreview: this.outputs.createPreview.bind(this.outputs),
       createHlsRendition: this.outputs.createHlsRendition.bind(this.outputs),
       writeHlsPlaylist: this.outputs.writeHlsPlaylist.bind(this.outputs),
+      findUnfinishedJobs: this.reconcile.findUnfinishedJobs.bind(
+        this.reconcile,
+      ),
+      reconcileJob: this.reconcile.reconcileJob.bind(this.reconcile),
     };
   }
 }

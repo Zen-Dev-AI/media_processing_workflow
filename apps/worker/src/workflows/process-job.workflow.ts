@@ -5,7 +5,6 @@
 import type { ProcessJobInput } from '@repo/contracts/jobs';
 import {
   type ProcessJobResult,
-  REVIEW_REFUSALS,
   SUBMIT_REVIEW_UPDATE,
   type SubmitReviewInput,
   transcodeTaskQueue,
@@ -32,6 +31,7 @@ import type {
   OutputActivitiesApi,
 } from '../activities/activities.js';
 import { planOutputs } from './plan.js';
+import { reviewRefusal } from './review-gate.js';
 
 /** The QC decision, sent by the API as a Workflow Update (design D13). */
 export const submitReview = defineUpdate<ProcessJobResult, [SubmitReviewInput]>(
@@ -137,18 +137,11 @@ export async function processJob(
     },
     {
       validator: (review) => {
-        if (!awaitingReview || decision) {
-          throw ApplicationFailure.create({
-            type: REVIEW_REFUSALS.notAwaitingReview,
-            message: 'The job is not awaiting review',
-          });
-        }
-        if (review.decision === 'reject' && !review.note?.trim()) {
-          throw ApplicationFailure.create({
-            type: REVIEW_REFUSALS.noteRequired,
-            message: 'A note is required to reject',
-          });
-        }
+        const refusal = reviewRefusal(
+          { awaitingReview, decided: decision !== undefined },
+          review,
+        );
+        if (refusal) throw refusal;
       },
     },
   );

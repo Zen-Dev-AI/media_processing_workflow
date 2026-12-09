@@ -111,7 +111,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - env-schema tests cover the defaults;
   - with `pnpm dev` and the dev stage, uploading `clip.mp4` through the web app ends `succeeded` with every expected step and output in the media bucket (`aws s3 ls` under `jobs/<id>/outputs/`);
   - the Temporal UI shows the transcode activities on the transcode queue.
-- [ ] 5.7 Add the reconciler (D10):
+- [x] 5.7 Add the reconciler (D10):
   - the `reconcileJobs` workflow;
   - the `findUnfinishedJobs` and `reconcileJob` activities, using a Temporal `Client` in the worker;
   - the `reconcile-jobs` Schedule, created or updated at worker startup, with interval `RECONCILE_INTERVAL` (default `2m`).

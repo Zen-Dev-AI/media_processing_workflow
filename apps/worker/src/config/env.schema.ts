@@ -16,6 +16,17 @@ export const EnvSchema = z.object({
    * the queue `<TEMPORAL_TASK_QUEUE>-transcode` (add-processing-pipeline D6).
    */
   TRANSCODE_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
+  /**
+   * How often the `reconcile-jobs` Schedule runs: a number and a unit
+   * (`s`, `m` or `h`), e.g. `2m` (add-processing-pipeline D10).
+   */
+  RECONCILE_INTERVAL: z
+    .string()
+    .regex(
+      /^[1-9]\d*[smh]$/,
+      'Must be a number and a unit (s, m or h), e.g. 2m',
+    )
+    .default('2m'),
 
   // AWS SDK (S3) against a deployed stage (add-aws-dev-environment D6).
   // `pnpm infra:env dev` writes the region, profile, role and resource names.

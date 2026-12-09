@@ -9,6 +9,7 @@ import type { MediaMetadata } from '@repo/contracts/uploads';
 import {
   WorkflowFailedError,
   type WorkflowHandle,
+  WorkflowClient,
   WorkflowUpdateFailedError,
 } from '@temporalio/client';
 import { ApplicationFailure } from '@temporalio/common';
@@ -105,8 +106,19 @@ describe('processJob workflow', () => {
     outcome: Promise<unknown>;
   }
 
-  /** Starts a run with a main-queue and a transcode-queue worker. */
-  async function start(activities: Mocks): Promise<Started> {
+  /**
+   * Starts a run with a main-queue and a transcode-queue worker.
+   *
+   * Awaiting a result on the time-skipping client lets the test server jump
+   * time forward whenever the run is idle, which retry backoff needs. A run
+   * idle at the review gate has no timer, so the server would jump to the
+   * run's timeout: runs that reach the gate pass `skipTime: false`, and their
+   * result is awaited on a client that does not skip time.
+   */
+  async function start(
+    activities: Mocks,
+    { skipTime = true } = {},
+  ): Promise<Started> {
     const jobId = randomUUID();
     const options = { connection: env.nativeConnection, activities } as const;
     const main = await Worker.create({
@@ -123,7 +135,12 @@ describe('processJob workflow', () => {
       workflowId: jobId,
       taskQueue: TASK_QUEUE,
     });
-    const outcome = transcode.runUntil(main.runUntil(handle.result())).then(
+    const result = skipTime
+      ? handle.result()
+      : new WorkflowClient({ connection: env.connection })
+          .getHandle(jobId)
+          .result();
+    const outcome = transcode.runUntil(main.runUntil(result)).then(
       (result) => result,
       (err: unknown) => err,
     );
@@ -136,20 +153,21 @@ describe('processJob workflow', () => {
     activities.markAwaitingReview.mockImplementation(async () => {
       reached.resolve();
     });
-    const started = await start(activities);
+    const started = await start(activities, { skipTime: false });
     await reached.promise;
     return started;
   }
 
-  async function updateError(
+  async function expectRefused(
     handle: WorkflowHandle,
     review: Partial<SubmitReviewInput>,
+    type: string,
   ) {
     const err = await handle
       .executeUpdate('submitReview', { args: [{ ...APPROVE, ...review }] })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(WorkflowUpdateFailedError);
-    return (err as WorkflowUpdateFailedError).cause as ApplicationFailure;
+    expect((err as WorkflowUpdateFailedError).cause).toMatchObject({ type });
   }
 
   function calledBefore(a: Mock, b: Mock): boolean {
@@ -243,23 +261,18 @@ describe('processJob workflow', () => {
     expect(activities.markFailed).not.toHaveBeenCalled();
   }, 60_000);
 
-  // One refused Update per run: the time-skipping test server answers a
-  // second refused Update in a row with "update not found".
   it.each([null, '   '])(
     'refuses a rejection with note %j, and keeps waiting',
     async (note) => {
       const activities = mockActivities();
       const { handle, outcome } = await startAndAwaitReview(activities);
 
-      const cause = await updateError(handle, { decision: 'reject', note });
+      await expectRefused(handle, { decision: 'reject', note }, 'NoteRequired');
 
-      expect(cause).toMatchObject({
-        type: 'NoteRequired',
-        message: 'A note is required to reject',
-      });
       expect(activities.markReviewed).not.toHaveBeenCalled();
       await handle.executeUpdate('submitReview', { args: [APPROVE] });
       expect(await outcome).toEqual({ status: 'succeeded', note: null });
+      expect(activities.markReviewed).toHaveBeenCalledTimes(1);
     },
     60_000,
   );
@@ -277,14 +290,12 @@ describe('processJob workflow', () => {
     activities.markAwaitingReview.mockImplementation(async () => {
       reached.resolve();
     });
-    const { handle, outcome } = await start(activities);
+    const { handle, outcome } = await start(activities, { skipTime: false });
     await previewStarted.promise;
 
-    const cause = await updateError(handle, {});
+    await expectRefused(handle, {}, 'NotAwaitingReview');
 
-    expect(cause).toMatchObject({ type: 'NotAwaitingReview' });
     expect(activities.markReviewed).not.toHaveBeenCalled();
-
     releasePreview.resolve();
     await reached.promise;
     await handle.executeUpdate('submitReview', { args: [APPROVE] });
@@ -300,7 +311,9 @@ describe('processJob workflow', () => {
         await releaseWrite.promise;
       }),
     });
-    const { jobId, handle, outcome } = await start(activities);
+    const { jobId, handle, outcome } = await start(activities, {
+      skipTime: false,
+    });
     await writing.promise;
 
     const answer = handle.executeUpdate('submitReview', { args: [APPROVE] });
@@ -330,13 +343,13 @@ describe('processJob workflow', () => {
 
     const first = handle.executeUpdate('submitReview', { args: [APPROVE] });
     await recording.promise;
-    const cause = await updateError(handle, {
-      decision: 'reject',
-      note: 'Too late',
-    });
+    await expectRefused(
+      handle,
+      { decision: 'reject', note: 'Too late' },
+      'NotAwaitingReview',
+    );
     releaseRecording.resolve();
 
-    expect(cause).toMatchObject({ type: 'NotAwaitingReview' });
     expect(await first).toEqual({ status: 'succeeded', note: null });
     expect(await outcome).toEqual({ status: 'succeeded', note: null });
     expect(activities.markReviewed).toHaveBeenCalledTimes(1);

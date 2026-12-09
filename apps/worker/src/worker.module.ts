@@ -9,6 +9,8 @@ import { DatabaseModule } from './db/database.module.js';
 import { ProbeModule } from './probe/probe.module.js';
 import { StepRecorder } from './steps/step-recorder.js';
 import { StorageModule } from './storage/storage.module.js';
+import { ReconcileActivities } from './reconcile/reconcile.activities.js';
+import { TemporalClientModule } from './temporal/temporal-client.module.js';
 import { TemporalWorkerService } from './temporal/temporal-worker.service.js';
 import { TranscodeModule } from './transcode/transcode.module.js';
 
@@ -42,11 +44,13 @@ import { TranscodeModule } from './transcode/transcode.module.js';
     StorageModule,
     ProbeModule,
     TranscodeModule,
+    TemporalClientModule,
   ],
   providers: [
     JobStatusActivities,
     MediaActivities,
     OutputActivities,
+    ReconcileActivities,
     StepRecorder,
     TemporalWorkerService,
   ],

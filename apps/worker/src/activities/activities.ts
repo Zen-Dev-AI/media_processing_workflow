@@ -84,3 +84,18 @@ export interface OutputActivitiesApi {
 export type JobActivities = JobStatusActivitiesApi &
   MediaActivitiesApi &
   OutputActivitiesApi;
+
+/** What reconcileJob did to a job. */
+export type ReconcileOutcome =
+  | 'unchanged'
+  | 'succeeded'
+  | 'rejected'
+  | 'failed';
+
+/** The reconciler's activities (add-processing-pipeline design D10). */
+export interface ReconcileActivitiesApi {
+  /** Ids of open jobs not updated for 2 minutes, oldest first, at most 100. */
+  findUnfinishedJobs(): Promise<string[]>;
+  /** Writes the outcome of the job's run if it has ended. */
+  reconcileJob(jobId: string): Promise<ReconcileOutcome>;
+}

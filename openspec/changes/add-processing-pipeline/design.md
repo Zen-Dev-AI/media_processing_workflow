@@ -309,8 +309,9 @@ Route `pages/_signed-in/jobs/$jobId/index.tsx`, with page-only code in its `comp
 **The reconciler covers what remains:** runs terminated, reset or timed out from outside.
 
 - **Schedule:** the worker creates (or updates) a Temporal Schedule, `reconcile-jobs`, at startup:
-  - every 2 minutes;
+  - every `RECONCILE_INTERVAL` (default `2m`; a number and `s`, `m` or `h`);
   - overlap policy `SKIP`;
+  - if it already exists (`ScheduleAlreadyRunning`), its spec, action and policies are updated and its paused state is kept;
   - it starts the `reconcileJobs` workflow on the main queue.
 - **Finding jobs:** the workflow calls `findUnfinishedJobs()`: ids of jobs `queued`, `running` or `awaiting_review` with `updated_at` older than 2 minutes, at most 100. A job waiting for review has a `RUNNING` run, so it is left alone however long it waits.
 - **Reconciling a job:** for each job, `reconcileJob(jobId)` describes the run with a Temporal `Client`. The worker opens a client `Connection` next to its `NativeConnection`. Then:
@@ -324,6 +325,8 @@ Route `pages/_signed-in/jobs/$jobId/index.tsx`, with page-only code in its `comp
 
 Then its `running` steps become `failed` with the same message and its `pending` steps become `skipped`. These writes use the same guards (D3).
 
+- **One job at a time:** `reconcileJobs` calls `reconcileJob` for each id in turn; a job whose check fails is counted and left for the next run.
+- **Testing:** the activities are tested against real runs on the time-skipping test server (test-only workflows that wait, complete, or fail) and PGlite.
 - **Why a Temporal Schedule:** it is durable, runs once per interval however many workers run, and appears in the Temporal UI, which suits the learning goal.
 - **Alternative:** `@nestjs/schedule` cron in the API. **Rejected:** every API instance would run it, and the API would need a second Temporal concern.
 - **Alternative:** a database-only timeout (fail jobs running longer than X). **Rejected:** a long transcode is not stuck, and only Temporal knows whether the run ended.
@@ -368,6 +371,7 @@ When every output step that ran has succeeded, the workflow sets the job to `awa
   - `NotAwaitingReview` when the outputs are still being made or a decision was already accepted, which the API maps to `409`;
   - `NoteRequired` for a rejection without a note, mapped to `400` (the API's Zod check normally catches it first).
 - **The Update's handler** records the decision through the `markReviewed` activity (guarded: only from `awaiting_review`), then returns. The workflow then completes, returning `{ status, note }`.
+- **Testing the gate:** the validator's rules are a pure function, `reviewRefusal()`, tested without a server. The workflow tests await gate runs on a client that does not skip time: awaiting a result on the time-skipping client lets the test server jump forward whenever the run is idle, and a run idle at the gate has no timer, so it would jump to the run's timeout and later Updates would find no run.
 - **Ordering:** the workflow opens the gate just before calling `markAwaitingReview`, because the API may see `awaiting_review` in Postgres as soon as that activity writes it, before the workflow has processed the activity's completion. A decision that arrives in that gap is accepted, and its handler waits until the status write has finished before calling `markReviewed`. The workflow tests cover this.
 - **Errors at the API:**
   - an unknown job is `404`;
@@ -459,6 +463,6 @@ Results are recorded here. If 1 fails (for example, CORS or signed links do not 
 1. **Database:** a migration adds `job_steps`. Existing jobs get no rows and show "no step details" (spec).
 2. **In-flight runs:** before restarting the worker with the new workflow, let running jobs finish (they take seconds), or terminate them. The reconciler then marks them failed. No workflow versioning.
 3. **Infra:** `pnpm infra:deploy dev` (and `e2e`) adds the ApiRole statements and the bucket CORS rule. Then `pnpm infra:env dev` syncs `INGEST_DLQ_URL` into `apps/api/.env`.
-4. **Worker settings:** `FFMPEG_PATH` (default `ffmpeg`) and `TRANSCODE_CONCURRENCY` get defaults; the transcode queue name is derived (D6). The env example files document them.
+4. **Worker settings:** `FFMPEG_PATH` (default `ffmpeg`), `TRANSCODE_CONCURRENCY` (default 2) and `RECONCILE_INTERVAL` (default `2m`) get defaults; the transcode queue name is derived (D6). The env example files document them.
 
 **Rollback:** revert the code and drop `job_steps`. Output files stay in the bucket and are removed with the stage.
