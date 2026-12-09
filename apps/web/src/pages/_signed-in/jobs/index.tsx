@@ -3,13 +3,16 @@ import { createFileRoute } from '@tanstack/react-router';
 import { jobsQueryOptions } from '~/api/jobs';
 import { JobTable } from './components/job-table';
 import { UploadForm } from './components/upload-form';
+import { useJobEventStream } from './hooks/use-job-event-stream';
 
 export const Route = createFileRoute('/_signed-in/jobs/')({
   component: JobsPage,
 });
 
 function JobsPage() {
-  const jobsQuery = useQuery(jobsQueryOptions());
+  // Live updates; polls only while the event stream is down.
+  const live = useJobEventStream();
+  const jobsQuery = useQuery(jobsQueryOptions(live));
 
   return (
     <section className="flex flex-col gap-6">

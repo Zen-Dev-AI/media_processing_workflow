@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { jobDetailQueryOptions, JobNotFoundError } from '~/api/jobs';
 import { Button } from '~/components/ui/button';
+import { useJobEventStream } from '../hooks/use-job-event-stream';
 import { JobOutputs } from './components/job-outputs';
 import { JobSummary } from './components/job-summary';
 import { ReviewPanel, ReviewResult } from './components/review-panel';
@@ -14,7 +15,9 @@ export const Route = createFileRoute('/_signed-in/jobs/$jobId/')({
 /** A job's steps as a graph, its details and outputs (design D9). */
 function JobPage() {
   const { jobId } = Route.useParams();
-  const jobQuery = useQuery(jobDetailQueryOptions(jobId));
+  // Live updates; polls only while the event stream is down.
+  const live = useJobEventStream();
+  const jobQuery = useQuery(jobDetailQueryOptions(jobId, live));
 
   if (jobQuery.error instanceof JobNotFoundError) {
     return (
