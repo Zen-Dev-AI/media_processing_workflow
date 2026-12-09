@@ -82,6 +82,7 @@ describe('JobEventStream', () => {
     expect(stream.getState()).toBe('open');
 
     connections[0]!.send(`retry: 1000\n\n: heartbeat\n\n`);
+    events.length = 0; // the resync on open
     connections[0]!.send(`event: job-changed\ndata: {"jobId":"${JOB_ID}"}\n\n`);
     connections[0]!.send('event: job-changed\ndata: {"jobId":"nope"}\n\n');
     connections[0]!.send('event: job-changed\ndata: not json\n\n');
@@ -95,6 +96,7 @@ describe('JobEventStream', () => {
     stream.subscribe((e) => events.push(e));
     await tick();
 
+    events.length = 0; // the resync on open
     connections[0]!.send('event: resync\ndata: {}\n\n');
     await tick();
 
@@ -172,17 +174,17 @@ describe('JobEventStream', () => {
     expect(fetch).toHaveBeenCalledTimes(8);
   });
 
-  it('asks subscribers to resync after a reconnect, not on the first open', async () => {
+  it('asks subscribers to resync on every open, the first included', async () => {
     const { stream, connections, events } = setup();
     stream.subscribe((e) => events.push(e));
     await tick();
-    expect(events).toEqual([]);
+    expect(events).toEqual([{ type: 'resync' }]);
 
     connections[0]!.end();
     await tick(1_000);
 
     expect(stream.getState()).toBe('open');
-    expect(events).toEqual([{ type: 'resync' }]);
+    expect(events).toEqual([{ type: 'resync' }, { type: 'resync' }]);
   });
 
   it('backs off when the API still answers 401 (the client has signed out)', async () => {

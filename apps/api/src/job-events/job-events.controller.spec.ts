@@ -4,7 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { createTestDb, type TestDb } from '@repo/db/testing';
 import { createAuthTestApp } from '../auth/auth-test-app.factory.js';
 import { UsersRepository } from '../auth/users.repository.js';
-import { FakeJobChangeFeed } from './fake-job-change-feed.js';
+import { FakeJobChangeFeed } from './fake-job-change-feed.factory.js';
 import { JOB_CHANGE_FEED } from './job-change-feed.js';
 import { JobEventStreams } from './job-event-streams.js';
 import {

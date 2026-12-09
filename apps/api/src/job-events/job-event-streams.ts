@@ -22,6 +22,9 @@ export interface StreamSink {
 /** How long the browser waits before reconnecting on its own (SSE `retry`). */
 const RETRY_MS = 1000;
 
+/** The longest delay setTimeout supports. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 export const HEARTBEAT = ': heartbeat\n\n';
 
 /** One SSE event: `event:` and a JSON `data:` line, then a blank line. */
@@ -101,7 +104,12 @@ export class JobEventStreams {
       () => sink.write(HEARTBEAT),
       this.heartbeatMs,
     );
-    const expiry = setTimeout(end, Math.max(0, expiresAt - Date.now()));
+    // setTimeout fires at once past 2^31-1 ms (~24.8 days): end the stream
+    // then instead, and the client reconnects with a current token.
+    const expiry = setTimeout(
+      end,
+      Math.min(MAX_TIMEOUT_MS, Math.max(0, expiresAt - Date.now())),
+    );
     return close;
   }
 }

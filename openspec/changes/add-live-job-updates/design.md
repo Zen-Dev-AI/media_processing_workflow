@@ -90,7 +90,7 @@ The controller takes the raw response (`@Res()`) and writes the stream itself, r
 Notifications are not stored, so two kinds of gap are covered:
 
 - **The API's listener reconnects:** the feed emits `resync`, and every open stream sends `event: resync`. Clients then refetch every job query they show.
-- **The browser's stream reconnects:** the client refetches every job query it shows once the new stream opens.
+- **The browser's stream opens or reconnects:** the client refetches every job query it shows once the stream opens. This includes the first open: the page's first fetch runs in parallel with opening the stream, so a change committed between the two would otherwise never be sent.
 - **Alternative:** event ids with a replay buffer and `Last-Event-ID`. It needs a store of recent events (per instance, or shared across instances) for little gain, since a refetch already gives the current state.
 
 ### D6. A per-instance stream limit
@@ -113,7 +113,7 @@ Notifications are not stored, so two kinds of gap are covered:
   - The job page refetches its job only when the event names it.
 - **Why not send the data:** events carry no job data, so the stream needs no serializer and leaks nothing the GET endpoints would not return. The signed media links stay generated per request.
 - **Implementation:** TanStack Query's `invalidateQueries` refetches only queries that are mounted, which gives "only what the event concerns" for free.
-- **Bursts:** progress writes can produce several events a second during transcoding. The client batches invalidations for 250 ms, and invalidates with `cancelRefetch: false` so a running fetch completes instead of being restarted by each event.
+- **Bursts:** progress writes can produce several events a second during transcoding. The client batches invalidations for 250 ms. A batch waits for the previous batch's refetches to finish rather than restarting them, so steady events cannot starve them; it then cancels any other fetch still running (for example the page's first fetch), because that fetch may have read the data before the change.
 - **Alternative:** full job payloads in events (no extra GET). It needs a second serialization path, and events for list and detail would differ. Rejected for now; it could come later if the extra GETs show up in load tests.
 
 ### D9. The web client: one shared, fetch-based stream

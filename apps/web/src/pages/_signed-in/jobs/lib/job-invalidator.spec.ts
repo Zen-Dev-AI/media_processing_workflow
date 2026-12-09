@@ -34,9 +34,8 @@ describe('createJobInvalidator', () => {
     vi.advanceTimersByTime(1);
 
     expect(keys()).toEqual([jobKeys.list(), jobKeys.detail(A)]);
-    expect(invalidateQueries).toHaveBeenCalledWith(expect.anything(), {
-      cancelRefetch: false,
-    });
+    // The default cancelRefetch: a fetch already running may predate the change.
+    expect(invalidateQueries.mock.calls[0]).toHaveLength(1);
   });
 
   it('batches a burst into one refetch per job', () => {
@@ -65,13 +64,13 @@ describe('createJobInvalidator', () => {
     expect(keys()).toEqual([jobKeys.all]);
   });
 
-  it('starts a new batch after flushing', () => {
+  it('starts a new batch after flushing', async () => {
     const { invalidator, keys } = setup();
 
     invalidator.onEvent({ type: 'job-changed', jobId: A });
-    vi.advanceTimersByTime(250);
+    await vi.advanceTimersByTimeAsync(250);
     invalidator.onEvent({ type: 'job-changed', jobId: B });
-    vi.advanceTimersByTime(250);
+    await vi.advanceTimersByTimeAsync(250);
 
     expect(keys()).toEqual([
       jobKeys.list(),
@@ -79,6 +78,32 @@ describe('createJobInvalidator', () => {
       jobKeys.list(),
       jobKeys.detail(B),
     ]);
+  });
+
+  it('waits for running refetches, then refetches what changed meanwhile', async () => {
+    const running: (() => void)[] = [];
+    const invalidateQueries = vi.fn<QueryClient['invalidateQueries']>(
+      () =>
+        new Promise<void>((resolve) => {
+          running.push(resolve);
+        }),
+    );
+    const invalidator = createJobInvalidator({ invalidateQueries });
+
+    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(invalidateQueries).toHaveBeenCalledTimes(2);
+
+    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(invalidateQueries).toHaveBeenCalledTimes(2);
+
+    for (const finish of running) finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invalidateQueries).toHaveBeenCalledTimes(4);
+    expect(invalidateQueries.mock.calls[3]![0]?.queryKey).toEqual(
+      jobKeys.detail(A),
+    );
   });
 
   it('drops a pending batch when disposed', () => {

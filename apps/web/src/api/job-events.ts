@@ -112,13 +112,13 @@ export class JobEventStream {
 
   private async loop(signal: AbortSignal): Promise<void> {
     let attempt = 0;
-    let opened = false;
     while (!signal.aborted) {
       this.setState('connecting');
       await this.connect(signal, () => {
         attempt = 0;
-        if (opened) this.emit({ type: RESYNC_EVENT }); // missed while down (D5)
-        opened = true;
+        // Changes before this point were not sent to us: while disconnected,
+        // and on the first open, after the page's first fetch began (D5).
+        this.emit({ type: RESYNC_EVENT });
       });
       if (signal.aborted) return;
       this.setState('closed');

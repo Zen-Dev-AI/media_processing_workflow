@@ -111,6 +111,8 @@ test.describe('Live job page', () => {
       timeout: FINAL_STATUS_TIMEOUT_MS,
     });
 
+    // Let the refetch of the last batch of events (250 ms) finish first.
+    await page.waitForTimeout(1_000);
     // Nothing changes while the job waits for review: polling would ask
     // three times in this window, the stream asks never.
     const before = jobRequests.length;

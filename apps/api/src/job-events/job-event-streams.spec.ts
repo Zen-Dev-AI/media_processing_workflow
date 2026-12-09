@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnvConfig } from '../config/env.schema.js';
-import { FakeJobChangeFeed } from './fake-job-change-feed.js';
+import { FakeJobChangeFeed } from './fake-job-change-feed.factory.js';
 import {
   HEARTBEAT,
   JobEventStreams,
@@ -95,6 +95,18 @@ describe('JobEventStreams', () => {
 
     vi.advanceTimersByTime(0);
 
+    expect(ended()).toBe(true);
+  });
+
+  it('stays open for a token that expires after the longest timer (~24.8 days)', () => {
+    const streams = new JobEventStreams(feed, config());
+    const { sink, ended } = recordingSink();
+    const day = 24 * 60 * 60 * 1000;
+    streams.open(sink, Date.now() + 30 * day);
+
+    vi.advanceTimersByTime(day);
+    expect(ended()).toBe(false);
+    vi.advanceTimersByTime(2 ** 31 - 1 - day);
     expect(ended()).toBe(true);
   });
 
