@@ -22,7 +22,7 @@
 
 ## 4. End-to-end tests
 
-- [ ] 4.1 Add `apps/e2e/tests/live-updates.spec.ts`:
+- [x] 4.1 Add `apps/e2e/tests/live-updates.spec.ts`:
   - API: `GET /job-events` without a token gets 401; with a token, an upload produces a `job-changed` event naming its job.
   - Page: a job page follows a job to `awaiting_review` while making no fixed-interval requests for the job (counted with `page.on('request')`).
   - Page: with `**/job-events` aborted via `page.route`, the job page still reaches `awaiting_review` by polling.

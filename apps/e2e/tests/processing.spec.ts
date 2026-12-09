@@ -299,7 +299,7 @@ test.describe('Job page', () => {
       'skipped',
     );
 
-    // Approved elsewhere: the open page picks it up by polling.
+    // Approved elsewhere: the open page picks it up without a reload.
     await approveJob(request, id);
     await expect(page.getByTestId('job-status')).toHaveText('succeeded');
     await expect(graph.getByTestId('step-status-qc_review')).toHaveText(
