@@ -94,7 +94,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - keys under `outputs/` and content types;
   - that the playlist goes last.
 
-- [ ] 5.4 Add the output activities `createThumbnail`, `createPreview`, `createHlsRendition` and `writeHlsPlaylist` (D5). Each runs inside `StepRecorder.run`. Transcode activities heartbeat and write progress at most every 2 s. Each attempt's temp directory is removed in `finally`. `writeHlsPlaylist` builds the master playlist from the succeeded renditions (`BANDWIDTH`, `RESOLUTION`). Also, `probeMedia` stores the metadata on the job. Verify unit tests with a fake transcoder, a fake storage and a mocked activity context cover:
+- [x] 5.4 Add the output activities `createThumbnail`, `createPreview`, `createHlsRendition` and `writeHlsPlaylist` (D5). Each runs inside `StepRecorder.run`. Transcode activities heartbeat and write progress at most every 2 s. Each attempt's temp directory is removed in `finally`. `writeHlsPlaylist` builds the master playlist from the succeeded renditions (`BANDWIDTH`, `RESOLUTION`). Also, `probeMedia` stores the metadata on the job. Verify unit tests with a fake transcoder, a fake storage and a mocked activity context cover:
   - recorded progress and heartbeats;
   - temp-dir cleanup on success and failure;
   - the master playlist text for 360p+720p;

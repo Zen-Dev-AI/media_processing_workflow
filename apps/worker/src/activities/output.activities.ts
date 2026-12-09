@@ -1,0 +1,290 @@
+import { mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  AUDIO_BITRATE,
+  HLS_RENDITIONS,
+  type HlsRendition,
+  type StepName,
+} from '@repo/contracts/steps';
+import {
+  hlsMasterPlaylistKey,
+  type MediaMetadata,
+  previewKey,
+  thumbnailKey,
+} from '@repo/contracts/uploads';
+import { Context } from '@temporalio/activity';
+import { ApplicationFailure } from '@temporalio/common';
+import { StepRecorder } from '../steps/step-recorder.js';
+import {
+  HLS_PLAYLIST_CONTENT_TYPE,
+  MEDIA_STORAGE,
+  type MediaStorage,
+} from '../storage/media-storage.js';
+import {
+  MEDIA_TRANSCODER,
+  type MediaTranscoder,
+  MediaToolsMissingError,
+  renditionSize,
+  THUMBNAIL_FAILED_MESSAGE,
+  TRANSCODE_FAILED_MESSAGE,
+} from '../transcode/media-transcoder.js';
+import type { OutputActivitiesApi } from './activities.js';
+
+/** Heartbeats at most this often while a transcode reports progress. */
+export const HEARTBEAT_INTERVAL_MS = 1_000;
+/** Progress is written to the step at most this often (spec: every 5 s). */
+export const PROGRESS_WRITE_INTERVAL_MS = 2_000;
+
+export const STORE_FAILED_MESSAGE = 'Could not store the output';
+
+/**
+ * The output steps of processJob (add-processing-pipeline design D5). Each
+ * attempt runs inside StepRecorder, works in its own temp folder (removed
+ * afterwards, success or not), and uploads what FFmpeg made. Transcodes
+ * heartbeat so Temporal notices a dead worker within the heartbeat timeout.
+ */
+@Injectable()
+export class OutputActivities implements OutputActivitiesApi {
+  private readonly logger = new Logger(OutputActivities.name);
+
+  constructor(
+    @Inject(MEDIA_STORAGE) private readonly storage: MediaStorage,
+    @Inject(MEDIA_TRANSCODER) private readonly transcoder: MediaTranscoder,
+    private readonly steps: StepRecorder,
+  ) {}
+
+  async createThumbnail(jobId: string, metadata: MediaMetadata): Promise<void> {
+    await this.inWorkDir(jobId, 'thumbnail', false, async (dir, ctx) => {
+      const file = join(dir, 'thumbnail.jpg');
+      await this.transcode(
+        async () =>
+          this.transcoder.thumbnail(
+            await this.sourceUrl(jobId),
+            file,
+            metadata,
+            {
+              signal: ctx.cancellationSignal,
+            },
+          ),
+        THUMBNAIL_FAILED_MESSAGE,
+      );
+      await this.store(() =>
+        this.storage.putOutputFile(thumbnailKey(jobId), file, 'image/jpeg'),
+      );
+    });
+  }
+
+  async createPreview(jobId: string, metadata: MediaMetadata): Promise<void> {
+    await this.inWorkDir(jobId, 'preview', true, async (dir, ctx) => {
+      const file = join(dir, 'preview.mp4');
+      const progress = this.progressReporter(jobId, 'preview', ctx);
+      await this.transcode(
+        async () =>
+          this.transcoder.preview(await this.sourceUrl(jobId), file, metadata, {
+            onProgress: progress.report,
+            signal: ctx.cancellationSignal,
+          }),
+        TRANSCODE_FAILED_MESSAGE,
+      );
+      await progress.flushed();
+      await this.store(() =>
+        this.storage.putOutputFile(
+          previewKey(jobId),
+          file,
+          metadata.video ? 'video/mp4' : 'audio/mp4',
+        ),
+      );
+    });
+  }
+
+  async createHlsRendition(
+    jobId: string,
+    renditionName: string,
+    metadata: MediaMetadata,
+  ): Promise<void> {
+    const rendition = findRendition(renditionName);
+    await this.inWorkDir(jobId, rendition.step, true, async (dir, ctx) => {
+      const progress = this.progressReporter(jobId, rendition.step, ctx);
+      await this.transcode(
+        async () =>
+          this.transcoder.hlsRendition(
+            await this.sourceUrl(jobId),
+            dir,
+            rendition,
+            metadata,
+            { onProgress: progress.report, signal: ctx.cancellationSignal },
+          ),
+        TRANSCODE_FAILED_MESSAGE,
+      );
+      await progress.flushed();
+      await this.store(() =>
+        this.storage.putHlsRendition(jobId, rendition.name, dir),
+      );
+    });
+  }
+
+  async writeHlsPlaylist(
+    jobId: string,
+    renditionNames: readonly string[],
+    metadata: MediaMetadata,
+  ): Promise<void> {
+    await this.steps.run(
+      jobId,
+      'hls_playlist',
+      { attempt: Context.current().info.attempt },
+      async () => {
+        const playlist = masterPlaylist(renditionNames, metadata);
+        await this.store(() =>
+          this.storage.putOutputText(
+            hlsMasterPlaylistKey(jobId),
+            playlist,
+            HLS_PLAYLIST_CONTENT_TYPE,
+          ),
+        );
+      },
+    );
+  }
+
+  private sourceUrl(jobId: string): Promise<string> {
+    return this.storage.createReadUrl(jobId);
+  }
+
+  /** Runs one attempt of a step in a fresh temp folder, removed afterwards. */
+  private async inWorkDir(
+    jobId: string,
+    step: StepName,
+    reportsProgress: boolean,
+    work: (dir: string, ctx: Context) => Promise<void>,
+  ): Promise<void> {
+    const ctx = Context.current();
+    const attempt = ctx.info.attempt;
+    await this.steps.run(
+      jobId,
+      step,
+      { attempt, reportsProgress },
+      async () => {
+        const dir = join(tmpdir(), 'media-worker', jobId, `${step}-${attempt}`);
+        await rm(dir, { recursive: true, force: true });
+        await mkdir(dir, { recursive: true });
+        try {
+          await work(dir, ctx);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      },
+    );
+  }
+
+  /**
+   * Heartbeats with the percentage (throttled), and writes it to the step
+   * row less often. A failed progress write is logged, never fatal.
+   */
+  private progressReporter(jobId: string, step: StepName, ctx: Context) {
+    let lastHeartbeat = 0;
+    let lastWrite = 0;
+    let writes: Promise<void> = Promise.resolve();
+    return {
+      report: (percent: number): void => {
+        const now = Date.now();
+        if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS || percent === 100) {
+          lastHeartbeat = now;
+          ctx.heartbeat(percent);
+        }
+        if (now - lastWrite >= PROGRESS_WRITE_INTERVAL_MS && percent < 100) {
+          lastWrite = now;
+          writes = writes
+            .then(() => this.steps.recordProgress(jobId, step, percent))
+            .catch((err: unknown) => {
+              this.logger.warn(
+                `Job ${jobId} ${step}: progress not recorded: ${String(err)}`,
+              );
+            });
+        }
+      },
+      flushed: (): Promise<void> => writes,
+    };
+  }
+
+  /** Transcoder errors are already short; a missing binary is permanent. */
+  private async transcode(
+    run: () => Promise<void>,
+    failureMessage: string,
+  ): Promise<void> {
+    try {
+      await run();
+    } catch (err) {
+      if (err instanceof MediaToolsMissingError) {
+        throw ApplicationFailure.create({
+          message: err.message,
+          type: err.name,
+          nonRetryable: true,
+        });
+      }
+      if (
+        err instanceof Error &&
+        (err.message === TRANSCODE_FAILED_MESSAGE ||
+          err.message === THUMBNAIL_FAILED_MESSAGE)
+      ) {
+        throw err;
+      }
+      // Signing the source URL or an abort: keep internals out of the step.
+      this.logger.warn(`Transcode failed: ${String(err)}`);
+      throw new Error(failureMessage, { cause: err });
+    }
+  }
+
+  /** Storage errors may name buckets and keys; the step gets a short line. */
+  private async store(run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (err) {
+      this.logger.warn(`Storing an output failed: ${String(err)}`);
+      throw new Error(STORE_FAILED_MESSAGE, { cause: err });
+    }
+  }
+}
+
+function findRendition(name: string): HlsRendition {
+  const rendition = HLS_RENDITIONS.find((r) => r.name === name);
+  if (!rendition) {
+    throw ApplicationFailure.create({
+      message: `Unknown HLS rendition ${name}`,
+      nonRetryable: true,
+    });
+  }
+  return rendition;
+}
+
+/**
+ * The HLS master playlist: one entry per rendition that was made, smallest
+ * first, each pointing at its own playlist by a relative URI.
+ */
+export function masterPlaylist(
+  renditionNames: readonly string[],
+  metadata: MediaMetadata,
+): string {
+  const renditions = HLS_RENDITIONS.filter((r) =>
+    renditionNames.includes(r.name),
+  );
+  if (renditions.length === 0) {
+    throw ApplicationFailure.create({
+      message: 'No HLS rendition to list',
+      nonRetryable: true,
+    });
+  }
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:3'];
+  for (const rendition of renditions) {
+    const size = renditionSize(metadata, rendition.height);
+    const attributes = [
+      `BANDWIDTH=${rendition.videoBitrate + AUDIO_BITRATE}`,
+      ...(size ? [`RESOLUTION=${size.width}x${size.height}`] : []),
+    ];
+    lines.push(
+      `#EXT-X-STREAM-INF:${attributes.join(',')}`,
+      `${rendition.name}/index.m3u8`,
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}

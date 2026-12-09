@@ -59,4 +59,30 @@ export interface MediaActivitiesApi {
   probeMedia(jobId: string): Promise<MediaMetadata>;
 }
 
-export type JobActivities = JobStatusActivitiesApi & MediaActivitiesApi;
+/**
+ * The output steps (add-processing-pipeline design D5). Each records its
+ * attempts on its step. A missing FFmpeg fails with type `MediaToolsMissing`
+ * (not retryable).
+ */
+export interface OutputActivitiesApi {
+  /** JPEG thumbnail; video sources only. */
+  createThumbnail(jobId: string, metadata: MediaMetadata): Promise<void>;
+  /** Browser-playable MP4 preview (AAC only for audio sources). */
+  createPreview(jobId: string, metadata: MediaMetadata): Promise<void>;
+  /** One HLS rendition, by name (`360p`, `720p`, `1080p`). */
+  createHlsRendition(
+    jobId: string,
+    renditionName: string,
+    metadata: MediaMetadata,
+  ): Promise<void>;
+  /** The master playlist listing the renditions that were made. */
+  writeHlsPlaylist(
+    jobId: string,
+    renditionNames: readonly string[],
+    metadata: MediaMetadata,
+  ): Promise<void>;
+}
+
+export type JobActivities = JobStatusActivitiesApi &
+  MediaActivitiesApi &
+  OutputActivitiesApi;

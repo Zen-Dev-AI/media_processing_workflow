@@ -17,6 +17,7 @@ import {
 import type { JobActivities } from '../activities/activities.js';
 import { JobStatusActivities } from '../activities/job-status.activities.js';
 import { MediaActivities } from '../activities/media.activities.js';
+import { OutputActivities } from '../activities/output.activities.js';
 import type { EnvConfig } from '../config/env.schema.js';
 
 /**
@@ -38,6 +39,7 @@ export class TemporalWorkerService
     private readonly config: ConfigService<EnvConfig, true>,
     private readonly jobStatus: JobStatusActivities,
     private readonly media: MediaActivities,
+    private readonly outputs: OutputActivities,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -99,6 +101,10 @@ export class TemporalWorkerService
       markStepsSkipped: this.jobStatus.markStepsSkipped.bind(this.jobStatus),
       promoteSource: this.media.promoteSource.bind(this.media),
       probeMedia: this.media.probeMedia.bind(this.media),
+      createThumbnail: this.outputs.createThumbnail.bind(this.outputs),
+      createPreview: this.outputs.createPreview.bind(this.outputs),
+      createHlsRendition: this.outputs.createHlsRendition.bind(this.outputs),
+      writeHlsPlaylist: this.outputs.writeHlsPlaylist.bind(this.outputs),
     };
   }
 }

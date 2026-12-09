@@ -4,6 +4,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { type EnvConfig, validateEnv } from './config/env.schema.js';
 import { JobStatusActivities } from './activities/job-status.activities.js';
 import { MediaActivities } from './activities/media.activities.js';
+import { OutputActivities } from './activities/output.activities.js';
 import { DatabaseModule } from './db/database.module.js';
 import { ProbeModule } from './probe/probe.module.js';
 import { StepRecorder } from './steps/step-recorder.js';
@@ -45,6 +46,7 @@ import { TranscodeModule } from './transcode/transcode.module.js';
   providers: [
     JobStatusActivities,
     MediaActivities,
+    OutputActivities,
     StepRecorder,
     TemporalWorkerService,
   ],

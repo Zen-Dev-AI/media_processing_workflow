@@ -1,0 +1,318 @@
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { MediaMetadata } from '@repo/contracts/uploads';
+import { createTestDb, type TestDb } from '@repo/db/testing';
+import { ApplicationFailure } from '@temporalio/common';
+import { MockActivityEnvironment } from '@temporalio/testing';
+import { vi } from 'vitest';
+import { StepRecorder } from '../steps/step-recorder.js';
+import type { MediaStorage } from '../storage/media-storage.js';
+import {
+  type MediaTranscoder,
+  MediaToolsMissingError,
+  TRANSCODE_FAILED_MESSAGE,
+} from '../transcode/media-transcoder.js';
+import { getSteps, insertJob, insertSteps } from './job.factory.js';
+import {
+  masterPlaylist,
+  OutputActivities,
+  STORE_FAILED_MESSAGE,
+} from './output.activities.js';
+
+const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
+const READ_URL =
+  'https://media.s3.amazonaws.com/jobs/x/source?X-Amz-Signature=s';
+const WORK_ROOT = join(tmpdir(), 'media-worker', JOB_ID);
+
+const VIDEO_1080: MediaMetadata = {
+  container: { formatName: 'mov,mp4', durationSeconds: 20, bitRate: 5_000_000 },
+  video: { codec: 'h264', width: 1920, height: 1080, frameRate: 25 },
+  audio: { codec: 'aac', channels: 2, sampleRate: 48_000 },
+};
+const AUDIO: MediaMetadata = {
+  ...VIDEO_1080,
+  video: null,
+};
+
+let testDb: TestDb;
+
+beforeAll(async () => {
+  testDb = await createTestDb();
+});
+
+afterAll(async () => {
+  await testDb.close();
+});
+
+beforeEach(async () => {
+  await testDb.reset();
+  await insertJob(testDb.db, 'running', { id: JOB_ID });
+  await insertSteps(testDb.db, JOB_ID);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A transcoder that writes small files instead of running FFmpeg. */
+function fakeTranscoder() {
+  return {
+    thumbnail: vi.fn(async (_url: string, out: string) => {
+      await writeFile(out, 'jpeg');
+    }),
+    preview: vi.fn(
+      async (
+        _url: string,
+        out: string,
+        _m: MediaMetadata,
+        opts?: { onProgress?: (p: number) => void },
+      ) => {
+        opts?.onProgress?.(10);
+        await writeFile(out, 'mp4');
+        opts?.onProgress?.(100);
+      },
+    ),
+    hlsRendition: vi.fn(
+      async (
+        _url: string,
+        dir: string,
+        _r: unknown,
+        _m: MediaMetadata,
+        opts?: { onProgress?: (p: number) => void },
+      ) => {
+        await writeFile(join(dir, 'segment_00000.ts'), 'ts');
+        await writeFile(join(dir, 'index.m3u8'), '#EXTM3U');
+        opts?.onProgress?.(100);
+      },
+    ),
+  } satisfies MediaTranscoder;
+}
+
+function fakeStorage() {
+  return {
+    promoteSource: vi.fn(async () => {}),
+    createReadUrl: vi.fn(async () => READ_URL),
+    putOutputFile: vi.fn(async () => {}),
+    putOutputText: vi.fn(async () => {}),
+    putHlsRendition: vi.fn(async (_job: string, _r: string, dir: string) => {
+      // The folder is still there while it is being stored.
+      expect((await readdir(dir)).sort()).toEqual([
+        'index.m3u8',
+        'segment_00000.ts',
+      ]);
+    }),
+  } satisfies MediaStorage;
+}
+
+function setup(attempt = 1) {
+  const transcoder = fakeTranscoder();
+  const storage = fakeStorage();
+  const recorder = new StepRecorder(testDb.db);
+  const activities = new OutputActivities(storage, transcoder, recorder);
+  const env = new MockActivityEnvironment({ attempt });
+  const heartbeats: unknown[] = [];
+  env.on('heartbeat', (d: unknown) => heartbeats.push(d));
+  const run = (call: () => Promise<void>) => env.run(call);
+  return { transcoder, storage, recorder, activities, run, heartbeats };
+}
+
+async function step(name: string) {
+  return (await getSteps(testDb.db, JOB_ID)).find((s) => s.name === name)!;
+}
+
+async function workDirs(): Promise<string[]> {
+  await mkdir(WORK_ROOT, { recursive: true });
+  return readdir(WORK_ROOT);
+}
+
+describe('OutputActivities', () => {
+  it('createThumbnail stores a JPEG under the thumbnail key', async () => {
+    const { activities, run, storage, transcoder } = setup();
+
+    await run(() => activities.createThumbnail(JOB_ID, VIDEO_1080));
+
+    expect(transcoder.thumbnail).toHaveBeenCalledWith(
+      READ_URL,
+      expect.stringMatching(/thumbnail-1[\\/]thumbnail\.jpg$/),
+      VIDEO_1080,
+      expect.anything(),
+    );
+    expect(storage.putOutputFile).toHaveBeenCalledWith(
+      `jobs/${JOB_ID}/outputs/thumbnail.jpg`,
+      expect.any(String),
+      'image/jpeg',
+    );
+    expect(await step('thumbnail')).toMatchObject({ status: 'succeeded' });
+    expect(await workDirs()).toEqual([]);
+  });
+
+  it('createPreview stores video/mp4 for video, heartbeats, and ends at 100', async () => {
+    const { activities, run, storage, heartbeats } = setup();
+
+    await run(() => activities.createPreview(JOB_ID, VIDEO_1080));
+
+    expect(storage.putOutputFile).toHaveBeenCalledWith(
+      `jobs/${JOB_ID}/outputs/preview.mp4`,
+      expect.any(String),
+      'video/mp4',
+    );
+    expect(heartbeats).toEqual([10, 100]);
+    expect(await step('preview')).toMatchObject({
+      status: 'succeeded',
+      progress: 100,
+    });
+  });
+
+  it('createPreview stores audio/mp4 for audio-only sources', async () => {
+    const { activities, run, storage } = setup();
+
+    await run(() => activities.createPreview(JOB_ID, AUDIO));
+
+    expect(storage.putOutputFile).toHaveBeenCalledWith(
+      `jobs/${JOB_ID}/outputs/preview.mp4`,
+      expect.any(String),
+      'audio/mp4',
+    );
+  });
+
+  it('throttles heartbeats and progress writes while transcoding', async () => {
+    const { activities, run, transcoder, heartbeats } = setup();
+    let now = 9_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const recorded: (number | null)[] = [];
+    transcoder.preview.mockImplementation(async (_u, out, _m, opts) => {
+      // 0 s: 5%, 0.5 s: 10%, 1 s: 20%, 2.5 s: 30%, then done.
+      for (const [t, p] of [
+        [10_000, 5],
+        [10_500, 10],
+        [11_000, 20],
+        [12_500, 30],
+      ] as const) {
+        now = t;
+        opts?.onProgress?.(p);
+        await new Promise((r) => setTimeout(r, 5));
+        recorded.push((await step('preview')).progress);
+      }
+      await writeFile(out, 'mp4');
+      opts?.onProgress?.(100);
+    });
+
+    await run(() => activities.createPreview(JOB_ID, VIDEO_1080));
+
+    // Heartbeats at most once a second (10% at 0.5 s is dropped), plus 100.
+    expect(heartbeats).toEqual([5, 20, 30, 100]);
+    // Progress written at most every 2 s: 5% at 0 s, then 30% at 2.5 s.
+    expect(recorded).toEqual([5, 5, 5, 30]);
+    expect((await step('preview')).progress).toBe(100);
+  });
+
+  it('createHlsRendition stores the rendition folder and records progress', async () => {
+    const { activities, run, storage, transcoder } = setup();
+
+    await run(() => activities.createHlsRendition(JOB_ID, '720p', VIDEO_1080));
+
+    expect(transcoder.hlsRendition).toHaveBeenCalledWith(
+      READ_URL,
+      expect.stringMatching(/hls_720p-1$/),
+      expect.objectContaining({ name: '720p', height: 720 }),
+      VIDEO_1080,
+      expect.anything(),
+    );
+    expect(storage.putHlsRendition).toHaveBeenCalledWith(
+      JOB_ID,
+      '720p',
+      expect.stringMatching(/hls_720p-1$/),
+    );
+    expect(await step('hls_720p')).toMatchObject({
+      status: 'succeeded',
+      progress: 100,
+    });
+    expect(await workDirs()).toEqual([]);
+  });
+
+  it('removes the temp folder and records the error when a transcode fails', async () => {
+    const { activities, run, transcoder, storage } = setup(2);
+    transcoder.hlsRendition.mockRejectedValue(
+      new Error(TRANSCODE_FAILED_MESSAGE),
+    );
+
+    await expect(
+      run(() => activities.createHlsRendition(JOB_ID, '360p', VIDEO_1080)),
+    ).rejects.toThrow(TRANSCODE_FAILED_MESSAGE);
+
+    expect(storage.putHlsRendition).not.toHaveBeenCalled();
+    expect(await step('hls_360p')).toMatchObject({
+      status: 'running',
+      attempt: 2,
+      errorMessage: TRANSCODE_FAILED_MESSAGE,
+    });
+    expect(await workDirs()).toEqual([]);
+  });
+
+  it('records a short message when storing fails, keeping S3 details out', async () => {
+    const { activities, run, storage } = setup();
+    storage.putOutputFile.mockRejectedValue(
+      new Error('AccessDenied: arn:aws:s3:::media/jobs/x'),
+    );
+
+    await expect(
+      run(() => activities.createThumbnail(JOB_ID, VIDEO_1080)),
+    ).rejects.toThrow(STORE_FAILED_MESSAGE);
+
+    expect((await step('thumbnail')).errorMessage).toBe(STORE_FAILED_MESSAGE);
+    expect(await workDirs()).toEqual([]);
+  });
+
+  it('fails a missing FFmpeg as MediaToolsMissing, without retries', async () => {
+    const { activities, run, transcoder } = setup();
+    transcoder.preview.mockRejectedValue(new MediaToolsMissingError());
+
+    const err = await run(() =>
+      activities.createPreview(JOB_ID, VIDEO_1080),
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ApplicationFailure);
+    expect(err).toMatchObject({
+      type: 'MediaToolsMissing',
+      nonRetryable: true,
+    });
+  });
+
+  it('writeHlsPlaylist stores the master playlist of the renditions made', async () => {
+    const { activities, run, storage } = setup();
+
+    await run(() =>
+      activities.writeHlsPlaylist(JOB_ID, ['360p', '720p'], VIDEO_1080),
+    );
+
+    expect(storage.putOutputText).toHaveBeenCalledWith(
+      `jobs/${JOB_ID}/outputs/hls/master.m3u8`,
+      masterPlaylist(['360p', '720p'], VIDEO_1080),
+      'application/vnd.apple.mpegurl',
+    );
+    expect(await step('hls_playlist')).toMatchObject({ status: 'succeeded' });
+  });
+});
+
+describe('masterPlaylist', () => {
+  it('lists 360p and 720p with bandwidth and resolution, smallest first', () => {
+    expect(masterPlaylist(['720p', '360p'], VIDEO_1080)).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-STREAM-INF:BANDWIDTH=928000,RESOLUTION=640x360',
+        '360p/index.m3u8',
+        '#EXT-X-STREAM-INF:BANDWIDTH=2928000,RESOLUTION=1280x720',
+        '720p/index.m3u8',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('refuses an empty list', () => {
+    expect(() => masterPlaylist([], VIDEO_1080)).toThrow(
+      'No HLS rendition to list',
+    );
+  });
+});
