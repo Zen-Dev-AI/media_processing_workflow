@@ -1,20 +1,43 @@
+import { createReadStream } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { sourceKey, uploadKey } from '@repo/contracts/uploads';
+import {
+  hlsRenditionPlaylistKey,
+  hlsRenditionPrefix,
+  sourceKey,
+  uploadKey,
+} from '@repo/contracts/uploads';
 import { S3_CLIENT } from '../aws/s3.module.js';
 import type { EnvConfig } from '../config/env.schema.js';
-import { type MediaStorage, SourceMissingError } from './media-storage.js';
+import {
+  HLS_PLAYLIST_CONTENT_TYPE,
+  HLS_SEGMENT_CONTENT_TYPE,
+  type MediaStorage,
+  SourceMissingError,
+} from './media-storage.js';
 
 /** How long a signed read URL for ffprobe stays valid. */
 export const READ_URL_TTL_SECONDS = 5 * 60;
+
+/** Segments stored at once for one rendition. */
+const SEGMENT_UPLOAD_CONCURRENCY = 4;
+
+const SEGMENT_FILE = /^segment_\d+\.ts$/;
+
+/** Output keys: `jobs/<id>/outputs/...`, the prefix the API may read. */
+const OUTPUT_KEY = /^jobs\/[^/]+\/outputs\/.+/;
 
 /** S3 implementation of MediaStorage (design D8). */
 @Injectable()
@@ -70,6 +93,71 @@ export class S3MediaStorage implements MediaStorage {
     );
   }
 
+  async putOutputFile(
+    key: string,
+    path: string,
+    contentType: string,
+  ): Promise<void> {
+    assertOutputKey(key);
+    // Upload switches to a multipart upload for files over one part (5 MiB).
+    await new Upload({
+      client: this.s3,
+      params: {
+        Bucket: this.mediaBucket,
+        Key: key,
+        Body: createReadStream(path),
+        ContentType: contentType,
+      },
+    }).done();
+  }
+
+  async putOutputText(
+    key: string,
+    body: string,
+    contentType: string,
+  ): Promise<void> {
+    assertOutputKey(key);
+    await this.s3.send(
+      new PutObjectCommand({
+        Bucket: this.mediaBucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  async putHlsRendition(
+    jobId: string,
+    rendition: string,
+    dir: string,
+  ): Promise<void> {
+    const files = await readdir(dir);
+    const segments = files.filter((name) => SEGMENT_FILE.test(name)).sort();
+    if (!files.includes('index.m3u8') || segments.length === 0) {
+      throw new Error(`HLS rendition ${rendition} is incomplete`);
+    }
+    const prefix = hlsRenditionPrefix(jobId, rendition);
+    for (let i = 0; i < segments.length; i += SEGMENT_UPLOAD_CONCURRENCY) {
+      await Promise.all(
+        segments
+          .slice(i, i + SEGMENT_UPLOAD_CONCURRENCY)
+          .map((name) =>
+            this.putOutputFile(
+              `${prefix}${name}`,
+              join(dir, name),
+              HLS_SEGMENT_CONTENT_TYPE,
+            ),
+          ),
+      );
+    }
+    await this.putOutputFile(
+      hlsRenditionPlaylistKey(jobId, rendition),
+      join(dir, 'index.m3u8'),
+      HLS_PLAYLIST_CONTENT_TYPE,
+    );
+  }
+
   private async exists(bucket: string, key: string): Promise<boolean> {
     try {
       await this.s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
@@ -80,6 +168,12 @@ export class S3MediaStorage implements MediaStorage {
       }
       throw err;
     }
+  }
+}
+
+function assertOutputKey(key: string): void {
+  if (!OUTPUT_KEY.test(key)) {
+    throw new Error(`Not a job output key: ${key}`);
   }
 }
 

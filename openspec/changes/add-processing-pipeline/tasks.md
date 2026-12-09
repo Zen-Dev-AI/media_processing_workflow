@@ -85,7 +85,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Unit-test the progress parser on recorded output.
 
-- [ ] 5.3 Add to `MediaStorage`:
+- [x] 5.3 Add to `MediaStorage`:
   - `putOutputFile(key, path, contentType)` with `@aws-sdk/lib-storage` `Upload`;
   - `putOutputText(key, body, contentType)` for the master playlist;
   - an HLS directory upload that stores the segments before the playlist.

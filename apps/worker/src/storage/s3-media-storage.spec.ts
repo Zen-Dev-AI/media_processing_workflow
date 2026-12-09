@@ -1,5 +1,9 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   CopyObjectCommand,
+  PutObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
   NoSuchKey,
@@ -136,5 +140,104 @@ describe('S3MediaStorage.createReadUrl', () => {
       String(READ_URL_TTL_SECONDS),
     );
     expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
+  });
+});
+
+describe('S3MediaStorage outputs', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 's3-media-storage-spec-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** The (key, content type) of every PutObject sent, in order. */
+  function puts(sent: unknown[]): [string, string][] {
+    return sent
+      .filter((c): c is PutObjectCommand => c instanceof PutObjectCommand)
+      .map((c) => [c.input.Key!, c.input.ContentType!]);
+  }
+
+  it('stores a file under the output key with its content type', async () => {
+    const { storage, sent } = createStorage();
+    const path = join(dir, 'thumbnail.jpg');
+    await writeFile(path, 'jpeg bytes');
+
+    await storage.putOutputFile(
+      `jobs/${JOB_ID}/outputs/thumbnail.jpg`,
+      path,
+      'image/jpeg',
+    );
+
+    expect(puts(sent)).toEqual([
+      [`jobs/${JOB_ID}/outputs/thumbnail.jpg`, 'image/jpeg'],
+    ]);
+    expect((sent[0] as PutObjectCommand).input.Bucket).toBe('media');
+  });
+
+  it('stores text, such as the master playlist', async () => {
+    const { storage, sent } = createStorage();
+
+    await storage.putOutputText(
+      `jobs/${JOB_ID}/outputs/hls/master.m3u8`,
+      '#EXTM3U',
+      'application/vnd.apple.mpegurl',
+    );
+
+    expect((sent[0] as PutObjectCommand).input).toMatchObject({
+      Bucket: 'media',
+      Key: `jobs/${JOB_ID}/outputs/hls/master.m3u8`,
+      Body: '#EXTM3U',
+      ContentType: 'application/vnd.apple.mpegurl',
+    });
+  });
+
+  it.each([`jobs/${JOB_ID}/source`, `uploads/${JOB_ID}`, 'jobs/x/outputs/'])(
+    'refuses a key outside outputs/: %s',
+    async (key) => {
+      const { storage, sent } = createStorage();
+
+      await expect(
+        storage.putOutputText(key, 'x', 'text/plain'),
+      ).rejects.toThrow('Not a job output key');
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it('stores an HLS rendition: every segment, then its playlist last', async () => {
+    const { storage, sent } = createStorage();
+    for (let i = 0; i < 6; i++) {
+      await writeFile(join(dir, `segment_0000${i}.ts`), `segment ${i}`);
+    }
+    await writeFile(join(dir, 'index.m3u8'), '#EXTM3U');
+
+    await storage.putHlsRendition(JOB_ID, '360p', dir);
+
+    const stored = puts(sent);
+    const prefix = `jobs/${JOB_ID}/outputs/hls/360p/`;
+    expect(stored).toHaveLength(7);
+    expect(stored.at(-1)).toEqual([
+      `${prefix}index.m3u8`,
+      'application/vnd.apple.mpegurl',
+    ]);
+    expect(stored.slice(0, -1).sort()).toEqual(
+      [0, 1, 2, 3, 4, 5].map((i) => [
+        `${prefix}segment_0000${i}.ts`,
+        'video/mp2t',
+      ]),
+    );
+  });
+
+  it('refuses a rendition folder without segments or playlist', async () => {
+    const { storage, sent } = createStorage();
+    await writeFile(join(dir, 'index.m3u8'), '#EXTM3U');
+
+    await expect(storage.putHlsRendition(JOB_ID, '360p', dir)).rejects.toThrow(
+      'HLS rendition 360p is incomplete',
+    );
+    expect(sent).toEqual([]);
   });
 });

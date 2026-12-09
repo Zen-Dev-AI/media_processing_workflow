@@ -30,6 +30,9 @@ function setup() {
   const storage = {
     promoteSource: vi.fn(async () => {}),
     createReadUrl: vi.fn(async () => READ_URL),
+    putOutputFile: vi.fn(async () => {}),
+    putOutputText: vi.fn(async () => {}),
+    putHlsRendition: vi.fn(async () => {}),
   } satisfies MediaStorage;
   const probe = { probe: vi.fn(async () => METADATA) } satisfies MediaProbe;
   return { storage, probe, activities: new MediaActivities(storage, probe) };
