@@ -39,6 +39,7 @@ async function listSetAside(
 async function waitForListing(
   request: APIRequestContext,
   check: (listing: SetAsideEventsResponse) => boolean,
+  timeout = QUEUE_SETTLE_TIMEOUT_MS,
 ): Promise<SetAsideEventsResponse> {
   let listing: SetAsideEventsResponse | undefined;
   await expect
@@ -48,7 +49,7 @@ async function waitForListing(
         return check(listing);
       },
       {
-        timeout: QUEUE_SETTLE_TIMEOUT_MS,
+        timeout,
         intervals: [1_000, 2_000],
       },
     )
@@ -58,6 +59,34 @@ async function waitForListing(
 
 const lists = (key: string) => (listing: SetAsideEventsResponse) =>
   listing.events.some((event) => event.uploadKey === key);
+
+/** How long a sent event gets to be listed before it is sent again. */
+const LISTED_TIMEOUT_MS = 30_000;
+
+/**
+ * Sends a set-aside event and waits until it is listed. SQS can still be
+ * running a move it reported as finished (or not yet reported at all), and
+ * that move takes an event sent meanwhile before it is ever listed; then
+ * this waits for moves to end and sends again. Returns the listed key and
+ * the listing that showed it.
+ */
+async function sendUntilListed(
+  request: APIRequestContext,
+  jobId: () => string,
+): Promise<{ key: string; listing: SetAsideEventsResponse }> {
+  let result: { key: string; listing: SetAsideEventsResponse } | undefined;
+  await expect(async () => {
+    await waitForListing(request, (l) => l.move?.status !== 'running');
+    const key = await sendSetAsideEvent(jobId());
+    const listing = await waitForListing(
+      request,
+      lists(key),
+      LISTED_TIMEOUT_MS,
+    );
+    result = { key, listing };
+  }).toPass({ timeout: 3 * QUEUE_SETTLE_TIMEOUT_MS });
+  return result!;
+}
 
 const REDRIVE_URL = `${API_URL}/ingestion/set-aside-events/redrive`;
 
@@ -124,9 +153,7 @@ test.describe('Set-aside events', () => {
     const jobId = await uploadFixture(request, 'clip.mp4', 'video/mp4');
     await waitForProcessedJob(request, jobId);
     // The job's own upload event, set aside as if it had failed.
-    const key = await sendSetAsideEvent(jobId);
-
-    const first = await waitForListing(request, lists(key));
+    const { key, listing: first } = await sendUntilListed(request, () => jobId);
     expect(first.count).toBeGreaterThanOrEqual(1);
     expect(first.events.find((e) => e.uploadKey === key)).toMatchObject({
       uploadKey: key,
@@ -170,8 +197,7 @@ test.describe('Set-aside events', () => {
     }).toPass({ timeout: QUEUE_SETTLE_TIMEOUT_MS });
     await expect(moveBack).toHaveCount(0);
 
-    const key = await sendSetAsideEvent(randomUUID());
-    await waitForListing(request, lists(key));
+    const { key } = await sendUntilListed(request, randomUUID);
     // The page polls only while a move runs, and SQS's count can briefly
     // read 0 again: reload until the event is listed.
     await expect(async () => {
