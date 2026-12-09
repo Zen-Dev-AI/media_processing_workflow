@@ -224,7 +224,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 ## 9. Verification
 
-- [ ] 9.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`; verify all pass.
+- [x] 9.1 Run `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`; verify all pass.
 - [ ] 9.2 With `docker compose up -d --wait` and the `e2e` stage deployed, run `pnpm test:e2e` twice in a row; verify both runs pass. Then decide with the user whether to destroy the `dev` and `e2e` stages.
 
 ## Workflow follow-up
