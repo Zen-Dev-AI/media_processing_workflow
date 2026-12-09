@@ -7,6 +7,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { transcodeTaskQueue } from '@repo/contracts/processing';
 import {
   DefaultLogger,
   type LogEntry,
@@ -32,8 +33,8 @@ export class TemporalWorkerService
 {
   private readonly logger = new Logger(TemporalWorkerService.name);
   private connection?: NativeConnection;
-  private worker?: Worker;
-  private running?: Promise<void>;
+  private workers: Worker[] = [];
+  private running?: Promise<unknown>;
 
   constructor(
     private readonly config: ConfigService<EnvConfig, true>,
@@ -49,26 +50,50 @@ export class TemporalWorkerService
     const namespace = this.config.get('TEMPORAL_NAMESPACE', { infer: true });
     const taskQueue = this.config.get('TEMPORAL_TASK_QUEUE', { infer: true });
 
+    const transcodeQueue = transcodeTaskQueue(taskQueue);
+    const concurrency = this.config.get('TRANSCODE_CONCURRENCY', {
+      infer: true,
+    });
+
     this.connection = await NativeConnection.connect({ address });
-    this.worker = await Worker.create({
+    const activities = this.activities();
+    // Workflows, status writes, promote, probe, thumbnail and the playlist.
+    const main = await Worker.create({
       connection: this.connection,
       namespace,
       taskQueue,
       workflowsPath: fileURLToPath(
         new URL('../workflows/index.js', import.meta.url),
       ),
-      activities: this.activities(),
+      activities,
     });
+    // Transcodes only, a few at a time, so ten uploads do not start forty
+    // ffmpeg processes at once (add-processing-pipeline design D6).
+    const transcode = await Worker.create({
+      connection: this.connection,
+      namespace,
+      taskQueue: transcodeQueue,
+      activities: {
+        createPreview: this.outputs.createPreview.bind(this.outputs),
+        createHlsRendition: this.outputs.createHlsRendition.bind(this.outputs),
+      },
+      maxConcurrentActivityTaskExecutions: concurrency,
+    });
+    this.workers = [main, transcode];
 
-    // run() resolves only after shutdown; keep the promise to await on stop.
-    this.running = this.worker.run().catch((err: unknown) => {
-      this.logger.error(
-        `Temporal worker stopped with an error: ${String(err)}`,
-      );
-      process.exit(1);
-    });
+    // run() resolves only after shutdown; keep the promises to await on stop.
+    this.running = Promise.all(
+      this.workers.map((worker) =>
+        worker.run().catch((err: unknown) => {
+          this.logger.error(
+            `Temporal worker stopped with an error: ${String(err)}`,
+          );
+          process.exit(1);
+        }),
+      ),
+    );
     this.logger.log(
-      `Polling task queue "${taskQueue}" in namespace "${namespace}" on ${address}`,
+      `Polling task queues "${taskQueue}" and "${transcodeQueue}" (${concurrency} transcodes at once) in namespace "${namespace}" on ${address}`,
     );
   }
 
@@ -76,10 +101,12 @@ export class TemporalWorkerService
   // hook. Draining here means in-flight activities finish while the database
   // and S3 connections (closed in onApplicationShutdown) are still open.
   async onModuleDestroy(): Promise<void> {
-    if (this.worker?.getState() === 'RUNNING') {
-      this.logger.log('Shutting down Temporal worker');
-      // Stops polling and waits for in-flight tasks to finish.
-      this.worker.shutdown();
+    for (const worker of this.workers) {
+      if (worker.getState() === 'RUNNING') {
+        this.logger.log(`Shutting down the ${worker.options.taskQueue} worker`);
+        // Stops polling and waits for in-flight tasks to finish.
+        worker.shutdown();
+      }
     }
     await this.running;
   }

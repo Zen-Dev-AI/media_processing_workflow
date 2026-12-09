@@ -107,7 +107,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - no rendition succeeding (`hls_playlist` skipped);
   - the QC gate (D13): the run waits at `awaiting_review`; an approve Update completes it with `{ status: 'succeeded' }`; a reject Update with a note completes it with `{ status: 'rejected' }`; the validator refuses an Update before outputs are ready, a second Update, and a rejection without a note (`NotAwaitingReview`, `NoteRequired`);
   - a failed output step skipping `qc_review`.
-- [ ] 5.6 Add the second worker for the transcode queue (D6), on the queue `transcodeTaskQueue(TEMPORAL_TASK_QUEUE)`, with `TRANSCODE_CONCURRENCY` (default 2) in the env schema and `.env.example`. Verify:
+- [x] 5.6 Add the second worker for the transcode queue (D6), on the queue `transcodeTaskQueue(TEMPORAL_TASK_QUEUE)`, with `TRANSCODE_CONCURRENCY` (default 2) in the env schema and `.env.example`. Verify:
   - env-schema tests cover the defaults;
   - with `pnpm dev` and the dev stage, uploading `clip.mp4` through the web app ends `succeeded` with every expected step and output in the media bucket (`aws s3 ls` under `jobs/<id>/outputs/`);
   - the Temporal UI shows the transcode activities on the transcode queue.

@@ -11,6 +11,11 @@ export const EnvSchema = z.object({
   TEMPORAL_ADDRESS: z.string().min(1).default('localhost:7233'),
   TEMPORAL_NAMESPACE: z.string().min(1).default('default'),
   TEMPORAL_TASK_QUEUE: z.string().min(1).default('media-processing'),
+  /**
+   * Transcodes (preview and HLS renditions) run at once on this worker, on
+   * the queue `<TEMPORAL_TASK_QUEUE>-transcode` (add-processing-pipeline D6).
+   */
+  TRANSCODE_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
 
   // AWS SDK (S3) against a deployed stage (add-aws-dev-environment D6).
   // `pnpm infra:env dev` writes the region, profile, role and resource names.
