@@ -188,7 +188,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
   Verify `pnpm test:e2e` passes against the deployed e2e stage.
 
-- [ ] 8.2 Add `tests/processing.spec.ts`. API cases:
+- [x] 8.2 Add `tests/processing.spec.ts`. API cases:
   - review: reject without a note gets 400; reject with a note gives `rejected` with the note and outputs still available; a second decision gets 409; a decision on a `running` job gets 409; 401 without a token;
   - `clip.mp4` reaches `awaiting_review` and, once approved, `succeeded`: 9 steps with `hls_720p` and `hls_1080p` skipped; the thumbnail link returns a JPEG; the preview link returns `video/mp4`; the master playlist lists only 360p; the rendition playlist's segment links each return 200;
   - `tone.m4a` succeeds with thumbnail and HLS skipped and an `audio/mp4` preview; its master playlist gets 404;
