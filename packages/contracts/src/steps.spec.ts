@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // oxlint-disable-next-line import/default -- Vite's ?raw import has a default export the linter cannot see.
+import processingSource from './processing.ts?raw';
+// oxlint-disable-next-line import/default -- as above.
 import stepsSource from './steps.ts?raw';
 import {
   HLS_RENDITIONS,
@@ -76,8 +78,11 @@ describe('the step graph', () => {
     expect(Object.keys(STEP_LABELS).sort()).toEqual([...STEP_NAMES].sort());
   });
 
-  it('imports nothing from zod, so workflow code can load it', () => {
-    expect(stepsSource).not.toMatch(/from\s+['"]zod/);
-    expect(stepsSource).not.toMatch(/^import\s/m);
+  it.each([
+    ['steps.ts', stepsSource],
+    ['processing.ts', processingSource],
+  ])('%s imports nothing, so workflow code can load it', (_name, source) => {
+    expect(source).not.toMatch(/from\s+['"]zod/);
+    expect(source).not.toMatch(/^import\s/m);
   });
 });

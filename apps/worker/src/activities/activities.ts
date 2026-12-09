@@ -10,8 +10,6 @@ export interface JobStatusActivitiesApi {
    * the same transaction. Safe to repeat.
    */
   markRunning(jobId: string): Promise<void>;
-  /** running -> succeeded. No-op if the job is not `running`. */
-  markSucceeded(jobId: string): Promise<void>;
   /**
    * queued | running | awaiting_review -> failed. No-op if the job is
    * already final.

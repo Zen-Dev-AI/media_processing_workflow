@@ -186,7 +186,7 @@ Its implementation is `FfmpegMediaTranscoder`, which spawns `FFMPEG_PATH` (defau
 
 ### D6. A transcode task queue with a concurrency limit
 
-`preview` and the three HLS rendition steps run on a second task queue, `TRANSCODE_TASK_QUEUE` (default `media-processing-transcode`; e2e uses `media-processing-e2e-transcode`).
+`preview` and the three HLS rendition steps run on a second task queue, named after the main one with `-transcode` appended (`media-processing-transcode`; e2e gets `media-processing-e2e-transcode`). The name is derived by `transcodeTaskQueue()` in `@repo/contracts/processing` rather than configured: workflow code cannot read settings, so the workflow derives it from its own run's queue, and the worker derives it from `TEMPORAL_TASK_QUEUE`.
 
 - **Worker:** a second `Worker` in the same process polls it with `maxConcurrentActivityTaskExecutions = TRANSCODE_CONCURRENCY` (default 2) and registers activities only.
 - **Main queue:** `promote`, `probe`, `thumbnail`, `hls_playlist`, status writes and the reconciler run on the main queue as today.
@@ -368,6 +368,7 @@ When every output step that ran has succeeded, the workflow sets the job to `awa
   - `NotAwaitingReview` when the outputs are still being made or a decision was already accepted, which the API maps to `409`;
   - `NoteRequired` for a rejection without a note, mapped to `400` (the API's Zod check normally catches it first).
 - **The Update's handler** records the decision through the `markReviewed` activity (guarded: only from `awaiting_review`), then returns. The workflow then completes, returning `{ status, note }`.
+- **Ordering:** the workflow opens the gate just before calling `markAwaitingReview`, because the API may see `awaiting_review` in Postgres as soon as that activity writes it, before the workflow has processed the activity's completion. A decision that arrives in that gap is accepted, and its handler waits until the status write has finished before calling `markReviewed`. The workflow tests cover this.
 - **Errors at the API:**
   - an unknown job is `404`;
   - a run that already completed (`WorkflowNotFoundError`, "workflow execution already completed") is `409`;
@@ -458,6 +459,6 @@ Results are recorded here. If 1 fails (for example, CORS or signed links do not 
 1. **Database:** a migration adds `job_steps`. Existing jobs get no rows and show "no step details" (spec).
 2. **In-flight runs:** before restarting the worker with the new workflow, let running jobs finish (they take seconds), or terminate them. The reconciler then marks them failed. No workflow versioning.
 3. **Infra:** `pnpm infra:deploy dev` (and `e2e`) adds the ApiRole statements and the bucket CORS rule. Then `pnpm infra:env dev` syncs `INGEST_DLQ_URL` into `apps/api/.env`.
-4. **Worker settings:** `FFMPEG_PATH` (default `ffmpeg`), `TRANSCODE_TASK_QUEUE` and `TRANSCODE_CONCURRENCY` get defaults. The env example files document them.
+4. **Worker settings:** `FFMPEG_PATH` (default `ffmpeg`) and `TRANSCODE_CONCURRENCY` get defaults; the transcode queue name is derived (D6). The env example files document them.
 
 **Rollback:** revert the code and drop `job_steps`. Output files stay in the bucket and are removed with the stage.

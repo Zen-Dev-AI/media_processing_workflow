@@ -47,19 +47,6 @@ export class JobStatusActivities implements JobStatusActivitiesApi {
     this.logOutcome('running', jobId, rows);
   }
 
-  async markSucceeded(jobId: string): Promise<void> {
-    const updated = await this.db
-      .update(jobs)
-      .set({
-        status: 'succeeded',
-        completedAt: sql`now()`,
-        updatedAt: sql`now()`,
-      })
-      .where(and(eq(jobs.id, jobId), eq(jobs.status, 'running')))
-      .returning({ id: jobs.id });
-    this.logOutcome('succeeded', jobId, updated.length);
-  }
-
   async markFailed(jobId: string, errorMessage: string): Promise<void> {
     const updated = await this.db
       .update(jobs)

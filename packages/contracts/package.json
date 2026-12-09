@@ -27,6 +27,10 @@
     "./steps": {
       "types": "./dist/steps.d.ts",
       "import": "./dist/steps.js"
+    },
+    "./processing": {
+      "types": "./dist/processing.d.ts",
+      "import": "./dist/processing.js"
     }
   },
   "scripts": {

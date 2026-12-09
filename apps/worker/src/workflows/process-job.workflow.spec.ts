@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+  type SubmitReviewInput,
+  transcodeTaskQueue,
+} from '@repo/contracts/processing';
+import { STEP_NAMES } from '@repo/contracts/steps';
 import type { MediaMetadata } from '@repo/contracts/uploads';
-import { WorkflowFailedError } from '@temporalio/client';
+import {
+  WorkflowFailedError,
+  type WorkflowHandle,
+  WorkflowUpdateFailedError,
+} from '@temporalio/client';
 import { ApplicationFailure } from '@temporalio/common';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
@@ -11,12 +20,14 @@ import {
   Worker,
   type WorkflowBundleWithSourceMap,
 } from '@temporalio/worker';
-import { vi } from 'vitest';
+import { type Mock, vi } from 'vitest';
 import type { JobActivities } from '../activities/activities.js';
 import { UNSUPPORTED_MEDIA_MESSAGE } from '../probe/media-probe.js';
 import { SOURCE_MISSING_MESSAGE } from '../storage/media-storage.js';
+import { THUMBNAIL_FAILED_MESSAGE } from '../transcode/media-transcoder.js';
 
-const METADATA: MediaMetadata = {
+/** clip.mp4: 320x240, so only the 360p rendition runs. */
+const VIDEO: MediaMetadata = {
   container: {
     formatName: 'mov,mp4,m4a,3gp,3g2,mj2',
     durationSeconds: 1,
@@ -25,13 +36,30 @@ const METADATA: MediaMetadata = {
   video: { codec: 'h264', width: 320, height: 240, frameRate: 25 },
   audio: { codec: 'aac', channels: 1, sampleRate: 44100 },
 };
+const AUDIO: MediaMetadata = { ...VIDEO, video: null };
 
-// Workflow tests run on Temporal's time-skipping test server (design D13 /
-// Open Questions): the SDK downloads it on first run and caches it. Timers,
-// including retry backoff, are skipped, so retry paths run instantly.
-// Activities are mocks: this tests the workflow's orchestration only.
+const REVIEWER = '5a1d0c4e-0000-4000-8000-000000000001';
+const APPROVE: SubmitReviewInput = {
+  decision: 'approve',
+  note: null,
+  reviewerId: REVIEWER,
+};
+
+// Workflow tests run on Temporal's time-skipping test server: the SDK
+// downloads it on first run and caches it. Timers, including retry backoff,
+// are skipped, so retry paths run instantly. Activities are mocks: this
+// tests the workflow's orchestration only.
 
 const TASK_QUEUE = 'process-job-workflow-test';
+
+type Mocks = { [K in keyof JobActivities]: Mock };
+
+/** A promise the test resolves itself. */
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
 
 describe('processJob workflow', () => {
   let env: TestWorkflowEnvironment;
@@ -52,81 +80,339 @@ describe('processJob workflow', () => {
     await env?.teardown();
   });
 
-  function mockActivities(overrides: Partial<JobActivities> = {}): {
-    [K in keyof JobActivities]: ReturnType<typeof vi.fn>;
-  } {
+  function mockActivities(overrides: Partial<Mocks> = {}): Mocks {
     return {
       markRunning: vi.fn(async () => {}),
-      markSucceeded: vi.fn(async () => {}),
       markFailed: vi.fn(async () => {}),
       markAwaitingReview: vi.fn(async () => {}),
       markReviewed: vi.fn(async () => {}),
       markStepFailed: vi.fn(async () => {}),
       markStepsSkipped: vi.fn(async () => {}),
       promoteSource: vi.fn(async () => {}),
-      probeMedia: vi.fn(async () => METADATA),
+      probeMedia: vi.fn(async () => VIDEO),
+      createThumbnail: vi.fn(async () => {}),
+      createPreview: vi.fn(async () => {}),
+      createHlsRendition: vi.fn(async () => {}),
+      writeHlsPlaylist: vi.fn(async () => {}),
       ...overrides,
-    } as never;
+    };
   }
 
-  async function runProcessJob(
-    activities: JobActivities,
-  ): Promise<{ jobId: string; result: Promise<void> }> {
+  interface Started {
+    jobId: string;
+    handle: WorkflowHandle;
+    /** Settles when the run ends: its result, or the error. */
+    outcome: Promise<unknown>;
+  }
+
+  /** Starts a run with a main-queue and a transcode-queue worker. */
+  async function start(activities: Mocks): Promise<Started> {
     const jobId = randomUUID();
-    const worker = await Worker.create({
-      connection: env.nativeConnection,
+    const options = { connection: env.nativeConnection, activities } as const;
+    const main = await Worker.create({
+      ...options,
       taskQueue: TASK_QUEUE,
       workflowBundle: bundle,
-      activities,
     });
-    const result = worker.runUntil(
-      env.client.workflow.execute('processJob', {
-        args: [{ jobId }],
-        workflowId: jobId,
-        taskQueue: TASK_QUEUE,
-      }),
+    const transcode = await Worker.create({
+      ...options,
+      taskQueue: transcodeTaskQueue(TASK_QUEUE),
+    });
+    const handle = await env.client.workflow.start('processJob', {
+      args: [{ jobId }],
+      workflowId: jobId,
+      taskQueue: TASK_QUEUE,
+    });
+    const outcome = transcode.runUntil(main.runUntil(handle.result())).then(
+      (result) => result,
+      (err: unknown) => err,
     );
-    return { jobId, result };
+    return { jobId, handle, outcome };
   }
 
-  /** Runs the workflow to its failure and returns the error. */
-  async function runToFailure(
-    activities: ReturnType<typeof mockActivities>,
-  ): Promise<{ jobId: string; err: unknown }> {
-    const { jobId, result } = await runProcessJob(
-      activities as unknown as JobActivities,
-    );
-    const err = await result.then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    return { jobId, err };
+  /** Starts a run and waits until it is waiting for review. */
+  async function startAndAwaitReview(activities: Mocks): Promise<Started> {
+    const reached = deferred();
+    activities.markAwaitingReview.mockImplementation(async () => {
+      reached.resolve();
+    });
+    const started = await start(activities);
+    await reached.promise;
+    return started;
   }
 
-  it('marks running, promotes, probes, then stores the metadata', async () => {
+  async function updateError(
+    handle: WorkflowHandle,
+    review: Partial<SubmitReviewInput>,
+  ) {
+    const err = await handle
+      .executeUpdate('submitReview', { args: [{ ...APPROVE, ...review }] })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WorkflowUpdateFailedError);
+    return (err as WorkflowUpdateFailedError).cause as ApplicationFailure;
+  }
+
+  function calledBefore(a: Mock, b: Mock): boolean {
+    return (
+      Math.max(...a.mock.invocationCallOrder) <
+      Math.min(...b.mock.invocationCallOrder)
+    );
+  }
+
+  it('video: makes every output, waits for review, and ends approved', async () => {
     const activities = mockActivities();
-
-    const { jobId, result } = await runProcessJob(
-      activities as unknown as JobActivities,
-    );
-    await result;
+    const { jobId, handle, outcome } = await startAndAwaitReview(activities);
 
     expect(activities.markRunning).toHaveBeenCalledWith(jobId);
-    expect(activities.promoteSource).toHaveBeenCalledWith(jobId);
-    expect(activities.probeMedia).toHaveBeenCalledWith(jobId);
-    expect(activities.markSucceeded).toHaveBeenCalledWith(jobId);
-    expect(activities.markFailed).not.toHaveBeenCalled();
+    expect(activities.markStepsSkipped).toHaveBeenCalledWith(jobId, [
+      'hls_720p',
+      'hls_1080p',
+    ]);
+    expect(activities.createThumbnail).toHaveBeenCalledWith(jobId, VIDEO);
+    expect(activities.createPreview).toHaveBeenCalledWith(jobId, VIDEO);
+    expect(activities.createHlsRendition).toHaveBeenCalledTimes(1);
+    expect(activities.createHlsRendition).toHaveBeenCalledWith(
+      jobId,
+      '360p',
+      VIDEO,
+    );
+    expect(activities.writeHlsPlaylist).toHaveBeenCalledWith(
+      jobId,
+      ['360p'],
+      VIDEO,
+    );
+    expect(
+      calledBefore(activities.createHlsRendition, activities.writeHlsPlaylist),
+    ).toBe(true);
+    for (const output of [
+      activities.createThumbnail,
+      activities.createPreview,
+      activities.writeHlsPlaylist,
+    ]) {
+      expect(calledBefore(output, activities.markAwaitingReview)).toBe(true);
+    }
+    expect(activities.markReviewed).not.toHaveBeenCalled();
 
-    const order = [
-      activities.markRunning,
-      activities.promoteSource,
-      activities.probeMedia,
-      activities.markSucceeded,
-    ].map((fn) => fn.mock.invocationCallOrder[0]);
-    expect(order).toEqual([...order].sort((a, b) => (a ?? 0) - (b ?? 0)));
+    const answer = await handle.executeUpdate('submitReview', {
+      args: [APPROVE],
+    });
+
+    expect(answer).toEqual({ status: 'succeeded', note: null });
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+    expect(activities.markReviewed).toHaveBeenCalledWith(jobId, APPROVE);
+    expect(activities.markFailed).not.toHaveBeenCalled();
+    expect(activities.markStepFailed).not.toHaveBeenCalled();
   }, 60_000);
 
-  it('fails unsupported media after one attempt', async () => {
+  it('audio only: makes just the preview, then waits for review', async () => {
+    const activities = mockActivities({ probeMedia: vi.fn(async () => AUDIO) });
+    const { jobId, handle, outcome } = await startAndAwaitReview(activities);
+
+    expect(activities.markStepsSkipped).toHaveBeenCalledWith(jobId, [
+      'thumbnail',
+      'hls_360p',
+      'hls_720p',
+      'hls_1080p',
+      'hls_playlist',
+    ]);
+    expect(activities.createPreview).toHaveBeenCalledWith(jobId, AUDIO);
+    expect(activities.createThumbnail).not.toHaveBeenCalled();
+    expect(activities.createHlsRendition).not.toHaveBeenCalled();
+    expect(activities.writeHlsPlaylist).not.toHaveBeenCalled();
+
+    await handle.executeUpdate('submitReview', { args: [APPROVE] });
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+  }, 60_000);
+
+  it('a rejection with a note completes the run as rejected', async () => {
+    const activities = mockActivities();
+    const { jobId, handle, outcome } = await startAndAwaitReview(activities);
+    const reject: SubmitReviewInput = {
+      decision: 'reject',
+      note: 'Audio out of sync',
+      reviewerId: REVIEWER,
+    };
+
+    await handle.executeUpdate('submitReview', { args: [reject] });
+
+    expect(await outcome).toEqual({
+      status: 'rejected',
+      note: 'Audio out of sync',
+    });
+    expect(activities.markReviewed).toHaveBeenCalledWith(jobId, reject);
+    expect(activities.markFailed).not.toHaveBeenCalled();
+  }, 60_000);
+
+  // One refused Update per run: the time-skipping test server answers a
+  // second refused Update in a row with "update not found".
+  it.each([null, '   '])(
+    'refuses a rejection with note %j, and keeps waiting',
+    async (note) => {
+      const activities = mockActivities();
+      const { handle, outcome } = await startAndAwaitReview(activities);
+
+      const cause = await updateError(handle, { decision: 'reject', note });
+
+      expect(cause).toMatchObject({
+        type: 'NoteRequired',
+        message: 'A note is required to reject',
+      });
+      expect(activities.markReviewed).not.toHaveBeenCalled();
+      await handle.executeUpdate('submitReview', { args: [APPROVE] });
+      expect(await outcome).toEqual({ status: 'succeeded', note: null });
+    },
+    60_000,
+  );
+
+  it('refuses a review while the outputs are still being made', async () => {
+    const previewStarted = deferred();
+    const releasePreview = deferred();
+    const activities = mockActivities({
+      createPreview: vi.fn(async () => {
+        previewStarted.resolve();
+        await releasePreview.promise;
+      }),
+    });
+    const reached = deferred();
+    activities.markAwaitingReview.mockImplementation(async () => {
+      reached.resolve();
+    });
+    const { handle, outcome } = await start(activities);
+    await previewStarted.promise;
+
+    const cause = await updateError(handle, {});
+
+    expect(cause).toMatchObject({ type: 'NotAwaitingReview' });
+    expect(activities.markReviewed).not.toHaveBeenCalled();
+
+    releasePreview.resolve();
+    await reached.promise;
+    await handle.executeUpdate('submitReview', { args: [APPROVE] });
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+  }, 60_000);
+
+  it('accepts a decision sent while the awaiting_review status is being written', async () => {
+    const writing = deferred();
+    const releaseWrite = deferred();
+    const activities = mockActivities({
+      markAwaitingReview: vi.fn(async () => {
+        writing.resolve();
+        await releaseWrite.promise;
+      }),
+    });
+    const { jobId, handle, outcome } = await start(activities);
+    await writing.promise;
+
+    const answer = handle.executeUpdate('submitReview', { args: [APPROVE] });
+    // Give the decision time to arrive before the status write finishes.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(activities.markReviewed).not.toHaveBeenCalled();
+    releaseWrite.resolve();
+
+    expect(await answer).toEqual({ status: 'succeeded', note: null });
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+    expect(
+      calledBefore(activities.markAwaitingReview, activities.markReviewed),
+    ).toBe(true);
+    expect(activities.markReviewed).toHaveBeenCalledWith(jobId, APPROVE);
+  }, 60_000);
+
+  it('refuses a second decision while the first is being recorded', async () => {
+    const recording = deferred();
+    const releaseRecording = deferred();
+    const activities = mockActivities({
+      markReviewed: vi.fn(async () => {
+        recording.resolve();
+        await releaseRecording.promise;
+      }),
+    });
+    const { handle, outcome } = await startAndAwaitReview(activities);
+
+    const first = handle.executeUpdate('submitReview', { args: [APPROVE] });
+    await recording.promise;
+    const cause = await updateError(handle, {
+      decision: 'reject',
+      note: 'Too late',
+    });
+    releaseRecording.resolve();
+
+    expect(cause).toMatchObject({ type: 'NotAwaitingReview' });
+    expect(await first).toEqual({ status: 'succeeded', note: null });
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+    expect(activities.markReviewed).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('a failed thumbnail fails the job once the other outputs finish, without review', async () => {
+    const activities = mockActivities({
+      createThumbnail: vi.fn(async () => {
+        throw new Error(THUMBNAIL_FAILED_MESSAGE);
+      }),
+    });
+
+    const { jobId, outcome } = await start(activities);
+    const err = await outcome;
+
+    const message = `thumbnail: ${THUMBNAIL_FAILED_MESSAGE}`;
+    expect(err).toBeInstanceOf(WorkflowFailedError);
+    expect((err as WorkflowFailedError).cause?.message).toBe(message);
+    expect(activities.createThumbnail).toHaveBeenCalledTimes(3);
+    expect(activities.markStepFailed).toHaveBeenCalledWith(
+      jobId,
+      'thumbnail',
+      THUMBNAIL_FAILED_MESSAGE,
+    );
+    expect(activities.createPreview).toHaveBeenCalled();
+    expect(activities.writeHlsPlaylist).toHaveBeenCalled();
+    expect(activities.markStepsSkipped).toHaveBeenCalledWith(jobId, [
+      'qc_review',
+    ]);
+    expect(activities.markFailed).toHaveBeenCalledWith(jobId, message);
+    expect(activities.markFailed).toHaveBeenCalledTimes(1);
+    expect(activities.markAwaitingReview).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('uses the first failed step in step order for the job message', async () => {
+    const activities = mockActivities({
+      createPreview: vi.fn(async () => {
+        throw ApplicationFailure.nonRetryable('Transcoding failed');
+      }),
+      createThumbnail: vi.fn(async () => {
+        // Fails later in time, but comes first in step order.
+        await new Promise((r) => setTimeout(r, 50));
+        throw ApplicationFailure.nonRetryable(THUMBNAIL_FAILED_MESSAGE);
+      }),
+    });
+
+    const { jobId, outcome } = await start(activities);
+    await outcome;
+
+    expect(activities.markFailed).toHaveBeenCalledWith(
+      jobId,
+      `thumbnail: ${THUMBNAIL_FAILED_MESSAGE}`,
+    );
+  }, 60_000);
+
+  it('skips hls_playlist when no rendition was made', async () => {
+    const activities = mockActivities({
+      createHlsRendition: vi.fn(async () => {
+        throw ApplicationFailure.nonRetryable('Transcoding failed');
+      }),
+    });
+
+    const { jobId, outcome } = await start(activities);
+    await outcome;
+
+    expect(activities.writeHlsPlaylist).not.toHaveBeenCalled();
+    expect(activities.markStepsSkipped).toHaveBeenCalledWith(jobId, [
+      'hls_playlist',
+    ]);
+    expect(activities.markFailed).toHaveBeenCalledWith(
+      jobId,
+      'hls_360p: Transcoding failed',
+    );
+  }, 60_000);
+
+  it('a failed probe skips every later step and fails the job', async () => {
     const activities = mockActivities({
       probeMedia: vi.fn(async () => {
         // What MediaActivities throws for UnsupportedMediaError.
@@ -137,15 +423,27 @@ describe('processJob workflow', () => {
       }),
     });
 
-    const { jobId, err } = await runToFailure(activities);
+    const { jobId, outcome } = await start(activities);
+    const err = await outcome;
 
     expect(err).toBeInstanceOf(WorkflowFailedError);
     expect(activities.probeMedia).toHaveBeenCalledTimes(1);
-    expect(activities.markFailed).toHaveBeenCalledWith(
+    expect(activities.markStepFailed).toHaveBeenCalledWith(
       jobId,
+      'probe',
       UNSUPPORTED_MEDIA_MESSAGE,
     );
-    expect(activities.markSucceeded).not.toHaveBeenCalled();
+    expect(activities.markStepsSkipped).toHaveBeenCalledWith(
+      jobId,
+      STEP_NAMES.slice(2),
+    );
+    expect(activities.markFailed).toHaveBeenCalledWith(
+      jobId,
+      `probe: ${UNSUPPORTED_MEDIA_MESSAGE}`,
+    );
+    expect(activities.createThumbnail).not.toHaveBeenCalled();
+    expect(activities.createPreview).not.toHaveBeenCalled();
+    expect(activities.markAwaitingReview).not.toHaveBeenCalled();
   }, 60_000);
 
   it('fails a missing source after one attempt, without probing', async () => {
@@ -159,35 +457,41 @@ describe('processJob workflow', () => {
       }),
     });
 
-    const { jobId, err } = await runToFailure(activities);
+    const { jobId, outcome } = await start(activities);
+    const err = await outcome;
 
     expect(err).toBeInstanceOf(WorkflowFailedError);
     expect(activities.promoteSource).toHaveBeenCalledTimes(1);
     expect(activities.probeMedia).not.toHaveBeenCalled();
+    expect(activities.markStepsSkipped).toHaveBeenCalledWith(
+      jobId,
+      STEP_NAMES.slice(1),
+    );
     expect(activities.markFailed).toHaveBeenCalledWith(
       jobId,
-      SOURCE_MISSING_MESSAGE,
+      `promote: ${SOURCE_MISSING_MESSAGE}`,
     );
   }, 60_000);
 
   it.each(['promoteSource', 'probeMedia'] as const)(
     'retries a failing %s 5 times, then records the failure',
-    async (step) => {
+    async (activity) => {
       const activities = mockActivities({
-        [step]: vi.fn(async () => {
-          throw new Error('ffprobe failed: Connection refused');
+        [activity]: vi.fn(async () => {
+          throw new Error('Connection refused');
         }),
       });
 
-      const { jobId, err } = await runToFailure(activities);
+      const { jobId, outcome } = await start(activities);
+      const err = await outcome;
 
+      const step = activity === 'promoteSource' ? 'promote' : 'probe';
       expect(err).toBeInstanceOf(WorkflowFailedError);
-      expect(activities[step]).toHaveBeenCalledTimes(5);
+      expect(activities[activity]).toHaveBeenCalledTimes(5);
       expect(activities.markFailed).toHaveBeenCalledWith(
         jobId,
-        'ffprobe failed: Connection refused',
+        `${step}: Connection refused`,
       );
-      expect(activities.markSucceeded).not.toHaveBeenCalled();
     },
     60_000,
   );
@@ -199,7 +503,8 @@ describe('processJob workflow', () => {
       }),
     });
 
-    const { jobId, err } = await runToFailure(activities);
+    const { jobId, outcome } = await start(activities);
+    const err = await outcome;
 
     expect(err).toBeInstanceOf(WorkflowFailedError);
     expect(activities.promoteSource).not.toHaveBeenCalled();

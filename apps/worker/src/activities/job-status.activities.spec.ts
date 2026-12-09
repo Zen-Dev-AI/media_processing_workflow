@@ -112,42 +112,6 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
     });
   });
 
-  describe('markSucceeded', () => {
-    it('moves a running job to succeeded and records completedAt', async () => {
-      const job = await insertJob(testDb.db, 'running', {
-        startedAt: new Date(),
-      });
-
-      await activities.markSucceeded(job.id);
-
-      const after = await getJob(testDb.db, job.id);
-      expect(after.status).toBe('succeeded');
-      expect(after.completedAt).toBeInstanceOf(Date);
-      expect(after.errorMessage).toBeNull();
-    });
-
-    it('is a no-op when repeated after success', async () => {
-      const job = await insertJob(testDb.db, 'running');
-      await activities.markSucceeded(job.id);
-      const first = await getJob(testDb.db, job.id);
-
-      await activities.markSucceeded(job.id);
-
-      expect(await getJob(testDb.db, job.id)).toEqual(first);
-    });
-
-    it.each(['queued', 'awaiting_review', 'failed', 'rejected'] as const)(
-      'does not complete a %s job',
-      async (status) => {
-        const job = await insertJob(testDb.db, status);
-
-        await activities.markSucceeded(job.id);
-
-        expect(await getJob(testDb.db, job.id)).toEqual(job);
-      },
-    );
-  });
-
   describe('markFailed', () => {
     it.each(['queued', 'running', 'awaiting_review'] as const)(
       'moves a %s job to failed with its error message',

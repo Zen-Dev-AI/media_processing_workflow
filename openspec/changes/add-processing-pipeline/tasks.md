@@ -64,7 +64,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 - [x] 5.1 Update the status activities and add `StepRecorder` (D3):
   - `markRunning` inserts the 9 pending steps in the same transaction;
   - add `markAwaitingReview` (job `running → awaiting_review`, `qc_review` running) and `markReviewed` (job `awaiting_review → succeeded | rejected` with the review columns; `qc_review` succeeded, or failed with `Rejected: <note>`) (D13);
-  - `markSucceeded(jobId)` takes no metadata;
+  - `markSucceeded` is removed: approval makes a job `succeeded` through `markReviewed`, and `probeMedia` stores the metadata;
   - add `markStepFailed` and `markStepsSkipped`;
   - every step and job write is guarded (final statuses never change);
   - the status activities retry without `scheduleToCloseTimeout` (D10).
@@ -99,7 +99,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - temp-dir cleanup on success and failure;
   - the master playlist text for 360p+720p;
   - metadata stored by `probeMedia`.
-- [ ] 5.5 Rewrite `processJob` as the D4 graph, with `planOutputs` in `workflows/plan.ts` and `allSettled` for the output steps; the transcode activities go on `TRANSCODE_TASK_QUEUE` with the D6 timeouts. Verify `planOutputs` unit tests cover 320x240, 1280x720, 1920x1080 and audio-only. Verify the time-skipping workflow tests (mocked activities) cover:
+- [x] 5.5 Rewrite `processJob` as the D4 graph, with `planOutputs` in `workflows/plan.ts` and `allSettled` for the output steps; the transcode activities go on the derived transcode queue with the D6 timeouts. Verify `planOutputs` unit tests cover 320x240, 1280x720, 1920x1080 and audio-only. Verify the time-skipping workflow tests (mocked activities) cover:
   - video success (steps and statuses as in specs/media-processing);
   - audio-only;
   - `thumbnail` failing while the others succeed (job failed with `thumbnail: ...`, run failed with the same message);
@@ -107,7 +107,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - no rendition succeeding (`hls_playlist` skipped);
   - the QC gate (D13): the run waits at `awaiting_review`; an approve Update completes it with `{ status: 'succeeded' }`; a reject Update with a note completes it with `{ status: 'rejected' }`; the validator refuses an Update before outputs are ready, a second Update, and a rejection without a note (`NotAwaitingReview`, `NoteRequired`);
   - a failed output step skipping `qc_review`.
-- [ ] 5.6 Add the second worker for the transcode queue (D6), with `TRANSCODE_TASK_QUEUE` (default `media-processing-transcode`) and `TRANSCODE_CONCURRENCY` (default 2) in the env schema and `.env.example`. Verify:
+- [ ] 5.6 Add the second worker for the transcode queue (D6), on the queue `transcodeTaskQueue(TEMPORAL_TASK_QUEUE)`, with `TRANSCODE_CONCURRENCY` (default 2) in the env schema and `.env.example`. Verify:
   - env-schema tests cover the defaults;
   - with `pnpm dev` and the dev stage, uploading `clip.mp4` through the web app ends `succeeded` with every expected step and output in the media bucket (`aws s3 ls` under `jobs/<id>/outputs/`);
   - the Temporal UI shows the transcode activities on the transcode queue.
@@ -182,7 +182,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
 
 - [ ] 8.1 Update `apps/e2e`:
   - jobs now stop at `awaiting_review`: add `approveJob` and `rejectJob` helpers, and make the existing tests that expect `succeeded` approve the job first (or expect `awaiting_review`);
-  - pass `TRANSCODE_TASK_QUEUE=media-processing-e2e-transcode`, `FFMPEG_PATH` and `RECONCILE_INTERVAL` to the worker, and `INGEST_DLQ_URL` (from the e2e stage outputs) to the API, in `playwright.config.ts`;
+  - pass `FFMPEG_PATH` and `RECONCILE_INTERVAL` to the worker (the transcode queue follows `TEMPORAL_TASK_QUEUE`), and `INGEST_DLQ_URL` (from the e2e stage outputs) to the API, in `playwright.config.ts`;
   - change "jobs have no controls" to allow exactly one link per row, to the job page;
   - add `getJob` and a `waitForFinalJobDetail` helper.
 

@@ -91,7 +91,6 @@ export class TemporalWorkerService
   private activities(): JobActivities {
     return {
       markRunning: this.jobStatus.markRunning.bind(this.jobStatus),
-      markSucceeded: this.jobStatus.markSucceeded.bind(this.jobStatus),
       markFailed: this.jobStatus.markFailed.bind(this.jobStatus),
       markAwaitingReview: this.jobStatus.markAwaitingReview.bind(
         this.jobStatus,

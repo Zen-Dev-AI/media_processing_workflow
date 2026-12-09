@@ -68,7 +68,7 @@ It also closes two known gaps from earlier changes: a job can stay `running` for
   - a reconcile workflow and its schedule;
   - a Temporal client for describing runs;
   - output uploads to S3;
-  - new settings: `FFMPEG_PATH`, `TRANSCODE_TASK_QUEUE`, `TRANSCODE_CONCURRENCY`.
+  - new settings: `FFMPEG_PATH`, `TRANSCODE_CONCURRENCY`.
 - **API (`apps/api`):**
   - `GET /jobs/:id` and the HLS playlist routes;
   - signing output links;
