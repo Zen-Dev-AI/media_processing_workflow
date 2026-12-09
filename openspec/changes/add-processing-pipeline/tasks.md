@@ -133,7 +133,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - signed GET links for output keys with a 1-hour expiry;
   - reading text.
 - [x] 6.2 Add `GET /jobs/:id` (D8). It returns `JobDetailResponse`, with steps in `STEP_NAMES` order and outputs only for succeeded steps. The preview content type comes from the metadata. An unknown or non-UUID id gets 404. Verify the jobs service and controller tests cover every scenario in specs/jobs "Get a job" (including `steps: []` for a job without step rows) and the 401 without a token.
-- [ ] 6.3 Add the HLS routes `GET /jobs/:id/hls/master.m3u8` and `GET /jobs/:id/hls/:rendition/index.m3u8` (D7). The rendition playlist has each segment line rewritten to a signed link. Both send `application/vnd.apple.mpegurl` and `Cache-Control: no-store`, and give 404 unless `hls_playlist` succeeded and the rendition succeeded. Verify unit tests cover:
+- [x] 6.3 Add the HLS routes `GET /jobs/:id/hls/master.m3u8` and `GET /jobs/:id/hls/:rendition/index.m3u8` (D7). The rendition playlist has each segment line rewritten to a signed link. Both send `application/vnd.apple.mpegurl` and `Cache-Control: no-store`, and give 404 unless `hls_playlist` succeeded and the rendition succeeded. Verify unit tests cover:
   - master passthrough;
   - segment rewriting (comments and tags untouched);
   - 404 for an audio-only job and an unknown rendition;

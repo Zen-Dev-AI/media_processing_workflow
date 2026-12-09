@@ -9,6 +9,7 @@ import { createTestDb, type TestDb } from '@repo/db/testing';
 import { vi } from 'vitest';
 import { HealthController } from '../health/health.controller.js';
 import { JobsController } from '../jobs/jobs.controller.js';
+import { HlsPlaylistsService } from '../jobs/hls-playlists.service.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { UploadsController } from '../uploads/uploads.controller.js';
 import { UploadsService } from '../uploads/uploads.service.js';
@@ -44,6 +45,7 @@ describe('authentication guard', () => {
       controllers: [HealthController, JobsController, UploadsController],
       providers: [
         { provide: JobsService, useValue: { list } },
+        { provide: HlsPlaylistsService, useValue: {} },
         { provide: UploadsService, useValue: { create } },
         FakeIngestionConsumer,
       ],
