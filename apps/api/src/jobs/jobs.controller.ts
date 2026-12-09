@@ -1,6 +1,20 @@
-import { Controller, Get, Header, Param } from '@nestjs/common';
+import { CurrentUser } from '@nestjs/authentication';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  Post,
+} from '@nestjs/common';
+import type { CurrentUser as User } from '@repo/contracts/auth';
 import { ZodSerializerDto } from 'nestjs-zod';
-import { JobDetailResponseDto, JobListResponseDto } from './dto/job.dto.js';
+import {
+  JobDetailResponseDto,
+  JobListResponseDto,
+  ReviewRequestDto,
+} from './dto/job.dto.js';
 import { HlsPlaylistsService } from './hls-playlists.service.js';
 import { JobsService } from './jobs.service.js';
 
@@ -43,5 +57,17 @@ export class JobsController {
     @Param('rendition') rendition: string,
   ): Promise<string> {
     return this.playlists.rendition(id, rendition);
+  }
+
+  /** Approve or reject a job's outputs (design D13). */
+  @Post(':id/review')
+  @HttpCode(200)
+  @ZodSerializerDto(JobDetailResponseDto)
+  async review(
+    @Param('id') id: string,
+    @Body() body: ReviewRequestDto,
+    @CurrentUser() user: User,
+  ): Promise<JobDetailResponseDto> {
+    return this.jobsService.review(id, body, user.id);
   }
 }

@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { TokenService } from '@nestjs/authentication';
 import type { INestApplication } from '@nestjs/common';
+import { jobs, sql } from '@repo/db';
 import { createTestDb, type TestDb } from '@repo/db/testing';
+import { vi } from 'vitest';
 import { createAuthTestApp } from '../auth/auth-test-app.factory.js';
 import { UsersRepository } from '../auth/users.repository.js';
 import { OUTPUT_STORAGE } from '../storage/output-storage.js';
 import {
   fakeOutputStorage,
+  getJob,
   insertJob,
   insertSteps,
   succeededSteps,
 } from './jobs.factory.js';
 import { HlsPlaylistsService } from './hls-playlists.service.js';
+import { JobReviewer, ReviewRefusedError } from './job-reviewer.js';
 import { JobsController } from './jobs.controller.js';
 import { JobsService } from './jobs.service.js';
 
@@ -43,6 +47,9 @@ describe('JobsController', () => {
   ].join('\n');
   const files: Record<string, string> = {};
   const outputs = fakeOutputStorage(files);
+  /** Stands in for Temporal: records the decision as the workflow would. */
+  const reviewer = { submit: vi.fn() };
+  let userId: string;
 
   beforeAll(async () => {
     testDb = await createTestDb();
@@ -52,6 +59,7 @@ describe('JobsController', () => {
         JobsService,
         HlsPlaylistsService,
         { provide: OUTPUT_STORAGE, useValue: outputs },
+        { provide: JobReviewer, useValue: reviewer },
       ],
     }));
   });
@@ -66,7 +74,27 @@ describe('JobsController', () => {
     const user = await app
       .get(UsersRepository)
       .create(`${randomUUID()}@example.com`, 'hash');
+    userId = user.id;
     const { accessToken } = await app.get(TokenService).issue(user.id);
+    reviewer.submit.mockReset();
+    reviewer.submit.mockImplementation(
+      async (
+        jobId: string,
+        review: { decision: string; note: string | null },
+      ) => {
+        const approved = review.decision === 'approve';
+        await testDb.db
+          .update(jobs)
+          .set({
+            status: approved ? 'succeeded' : 'rejected',
+            reviewDecision: approved ? 'approve' : 'reject',
+            reviewNote: review.note,
+            reviewedAt: sql`now()`,
+            completedAt: sql`now()`,
+          })
+          .where(sql`${jobs.id} = ${jobId}`);
+      },
+    );
     authorization = `Bearer ${accessToken}`;
   });
 
@@ -207,5 +235,147 @@ describe('JobsController', () => {
         expect((await get(`/jobs/${id}/hls/${path}`, null)).status).toBe(401);
       },
     );
+  });
+
+  describe('POST /jobs/:id/review', () => {
+    const post = (
+      id: string,
+      body: unknown,
+      auth: string | null = authorization,
+    ) =>
+      fetch(`${baseUrl}/jobs/${id}/review`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(auth ? { authorization: auth } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+
+    type Body = {
+      job: {
+        status: string;
+        completedAt: string | null;
+        review: { decision: string; note: string | null } | null;
+      };
+      message?: string;
+    };
+
+    it('approves: 200 with the job succeeded and the approval recorded', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+
+      const res = await post(job.id, { decision: 'approve' });
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Body;
+      expect(body.job).toMatchObject({
+        status: 'succeeded',
+        completedAt: expect.any(String) as string,
+        review: { decision: 'approve', note: null },
+      });
+      expect(reviewer.submit).toHaveBeenCalledWith(job.id, {
+        decision: 'approve',
+        note: null,
+        reviewerId: userId,
+      });
+    });
+
+    it('rejects with a note: 200 with the job rejected and the note recorded', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+
+      const res = await post(job.id, {
+        decision: 'reject',
+        note: '  Audio out of sync ',
+      });
+
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as Body).job).toMatchObject({
+        status: 'rejected',
+        review: { decision: 'reject', note: 'Audio out of sync' },
+      });
+    });
+
+    it.each([
+      ['no note', { decision: 'reject' }],
+      ['a blank note', { decision: 'reject', note: '   ' }],
+      ['an unknown decision', { decision: 'maybe' }],
+      [
+        'a note over 1000 characters',
+        { decision: 'approve', note: 'x'.repeat(1001) },
+      ],
+    ])(
+      'answers 400 for %s, leaving the job awaiting review',
+      async (_label, body) => {
+        const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+
+        const res = await post(job.id, body);
+
+        expect(res.status).toBe(400);
+        expect(reviewer.submit).not.toHaveBeenCalled();
+        expect((await getJob(testDb.db, job.id)).status).toBe(
+          'awaiting_review',
+        );
+      },
+    );
+
+    it('answers 400 when the workflow itself requires a note', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+      reviewer.submit.mockRejectedValue(
+        new ReviewRefusedError('note-required'),
+      );
+
+      const res = await post(job.id, { decision: 'approve' });
+
+      expect(res.status).toBe(400);
+    });
+
+    it.each(['running', 'succeeded'] as const)(
+      'answers 409 for a %s job and leaves it unchanged',
+      async (status) => {
+        const job = await insertJob(testDb.db, { status });
+        reviewer.submit.mockRejectedValue(
+          new ReviewRefusedError('not-awaiting-review'),
+        );
+
+        const res = await post(job.id, { decision: 'approve' });
+
+        expect(res.status).toBe(409);
+        expect(((await res.json()) as Body).message).toBe(
+          'The job is not awaiting review',
+        );
+        expect(await getJob(testDb.db, job.id)).toEqual(job);
+      },
+    );
+
+    it.each([randomUUID(), 'not-a-uuid'])('answers 404 for %s', async (id) => {
+      const res = await post(id, { decision: 'approve' });
+
+      expect(res.status).toBe(404);
+      expect(reviewer.submit).not.toHaveBeenCalled();
+    });
+
+    it('answers 503 when Temporal cannot be reached', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+      reviewer.submit.mockRejectedValue(
+        new Error('14 UNAVAILABLE: Connection refused'),
+      );
+
+      const res = await post(job.id, { decision: 'approve' });
+
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as Body).message).toBe(
+        'Could not record the review, try again',
+      );
+      expect((await getJob(testDb.db, job.id)).status).toBe('awaiting_review');
+    });
+
+    it('answers 401 without a token', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+
+      expect((await post(job.id, { decision: 'approve' }, null)).status).toBe(
+        401,
+      );
+      expect(reviewer.submit).not.toHaveBeenCalled();
+    });
   });
 });

@@ -143,7 +143,7 @@ The order follows the vertical slice (contracts, db, then infra, worker, api, we
   - the controller tests cover 401.
 - [ ] 6.5 Update `docs/architecture.md` (the new routes, signed links and HLS playlist rewriting, the set-aside events flow) and `docs/running-locally.md` (`INGEST_DLQ_URL`; curl/PowerShell examples for `GET /jobs/:id`, the master playlist and the set-aside events). Verify the examples run as written against `pnpm dev` and the dev stage.
 
-- [ ] 6.6 Add `POST /jobs/:id/review` (D13): validate the body with `ReviewRequestSchema`, call the run's `submitReview` Update with the signed-in user's id through the Temporal client, and map `NotAwaitingReview` and `WorkflowNotFoundError` to 409, `NoteRequired` to 400, an unknown job to 404, and an unreachable Temporal to 503 `Could not record the review, try again`; answer 200 with the job. Verify unit tests with a fake Update starter cover every scenario in specs/jobs "Review a job" and the 503.
+- [x] 6.6 Add `POST /jobs/:id/review` (D13): validate the body with `ReviewRequestSchema`, call the run's `submitReview` Update with the signed-in user's id through the Temporal client, and map `NotAwaitingReview` and `WorkflowNotFoundError` to 409, `NoteRequired` to 400, an unknown job to 404, and an unreachable Temporal to 503 `Could not record the review, try again`; answer 200 with the job. Verify unit tests with a fake Update starter cover every scenario in specs/jobs "Review a job" and the 503.
 
 ## 7. Web
 

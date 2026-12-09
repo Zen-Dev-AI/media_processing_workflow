@@ -6,6 +6,8 @@ import {
 import { STEP_NAMES } from '@repo/contracts/steps';
 import { createTestDb, type TestDb } from '@repo/db/testing';
 import { NotFoundException } from '@nestjs/common';
+import { vi } from 'vitest';
+import type { JobReviewer } from './job-reviewer.js';
 import {
   fakeOutputStorage,
   insertJob,
@@ -29,10 +31,11 @@ describe('JobsService', () => {
   let testDb: TestDb;
   let service: JobsService;
   const outputs = fakeOutputStorage();
+  const reviewer = { submit: vi.fn() } as unknown as JobReviewer;
 
   beforeAll(async () => {
     testDb = await createTestDb();
-    service = new JobsService(testDb.db, outputs);
+    service = new JobsService(testDb.db, outputs, reviewer);
   });
 
   afterAll(async () => {

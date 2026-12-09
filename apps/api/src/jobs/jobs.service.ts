@@ -1,9 +1,18 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import type {
   Job,
   JobDetailResponse,
   JobListResponse,
   JobOutputs,
+  ReviewRequest,
   Step,
 } from '@repo/contracts/jobs';
 import { STEP_NAMES, type StepName } from '@repo/contracts/steps';
@@ -23,11 +32,16 @@ import {
   OUTPUT_STORAGE,
   type OutputStorage,
 } from '../storage/output-storage.js';
+import { JobReviewer, ReviewRefusedError } from './job-reviewer.js';
 
 /** How long the output links in a job detail stay valid (design D7). */
 export const OUTPUT_LINK_TTL_SECONDS = 60 * 60;
 
 export const JOB_NOT_FOUND_MESSAGE = 'Job not found';
+export const NOT_AWAITING_REVIEW_MESSAGE = 'The job is not awaiting review';
+export const NOTE_REQUIRED_MESSAGE = 'A note is required to reject';
+export const REVIEW_UNAVAILABLE_MESSAGE =
+  'Could not record the review, try again';
 
 const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
@@ -39,9 +53,12 @@ export interface JobWithSteps {
 
 @Injectable()
 export class JobsService {
+  private readonly logger = new Logger(JobsService.name);
+
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: Database,
     @Inject(OUTPUT_STORAGE) private readonly outputs: OutputStorage,
+    private readonly reviewer: JobReviewer,
   ) {}
 
   async list(): Promise<JobListResponse> {
@@ -65,6 +82,34 @@ export class JobsService {
         outputs: await this.outputLinks(job, succeeded),
       },
     };
+  }
+
+  /**
+   * `POST /jobs/:id/review` (design D13): the workflow validates and records
+   * the decision; the answer is the job as it now is.
+   */
+  async review(
+    id: string,
+    request: ReviewRequest,
+    reviewerId: string,
+  ): Promise<JobDetailResponse> {
+    await this.findWithSteps(id);
+    try {
+      await this.reviewer.submit(id, {
+        decision: request.decision,
+        note: request.note ?? null,
+        reviewerId,
+      });
+    } catch (err) {
+      if (err instanceof ReviewRefusedError) {
+        throw err.reason === 'note-required'
+          ? new BadRequestException(NOTE_REQUIRED_MESSAGE)
+          : new ConflictException(NOT_AWAITING_REVIEW_MESSAGE);
+      }
+      this.logger.warn(`Review of job ${id} not recorded: ${String(err)}`);
+      throw new ServiceUnavailableException(REVIEW_UNAVAILABLE_MESSAGE);
+    }
+    return this.get(id);
   }
 
   /**
