@@ -69,7 +69,7 @@ Alternatives considered:
 
 ### D4. The browser refetches by part, and keeps its own batching
 
-`createJobInvalidator` merges `parts` per job within its batch, like the server. On flush:
+`createJobInvalidator` notes, per batch, the jobs named and whether any event had the `"job"` part. On flush:
 
 - It refetches the jobs list only if some job in the batch has `"job"` in its parts.
 - It refetches each named job's detail whatever its parts.

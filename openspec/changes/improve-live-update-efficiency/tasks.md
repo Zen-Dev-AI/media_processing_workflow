@@ -14,7 +14,7 @@
 ## 3. Web
 
 - [x] 3.1 Pass `parts` through `JobEventStream` (`apps/web/src/api/job-events.ts`), parsing with the updated schema; update `job-events.spec.ts`.
-- [ ] 3.2 Make `createJobInvalidator` merge parts per job and refetch the jobs list only when a batch has a `"job"` part, each named job's detail always, and everything on `resync` (D4). Unit-test: a steps-only batch refetches only the job's detail; a batch with a `"job"` part also refetches the list; `resync` unchanged.
+- [x] 3.2 Make `createJobInvalidator` merge parts per job and refetch the jobs list only when a batch has a `"job"` part, each named job's detail always, and everything on `resync` (D4). Unit-test: a steps-only batch refetches only the job's detail; a batch with a `"job"` part also refetches the list; `resync` unchanged.
 
 ## 4. End to end and docs
 
