@@ -5,13 +5,23 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { JobChangedEventSchema } from '@repo/contracts/job-events';
+import {
+  JOB_CHANGED_EVENT,
+  type JobChangePart,
+  JobChangedEventSchema,
+} from '@repo/contracts/job-events';
 import type { NotificationListener } from '@repo/db';
 import { type Observable, Subject } from 'rxjs';
 import type { JobChangeFeed, JobFeedEvent } from './job-change-feed.js';
 
 /** The channel the `notify_job_changed` trigger sends on (migration 0005). */
 export const JOB_CHANGED_CHANNEL = 'job_changed';
+
+/** Payload prefixes from migration 0006 (improve-live-update-efficiency D1). */
+const PAYLOAD_PARTS: Record<string, JobChangePart> = {
+  job: 'job',
+  steps: 'steps',
+};
 
 export const JOB_NOTIFICATION_LISTENER = Symbol('JOB_NOTIFICATION_LISTENER');
 
@@ -91,15 +101,23 @@ export class PostgresJobChangeFeed
     await this.listener.close();
   }
 
+  /** `job:<id>` or `steps:<id>`; anything else is logged and ignored. */
   private onNotify(payload: string): void {
-    const parsed = JobChangedEventSchema.safeParse({ jobId: payload });
+    const [prefix = '', jobId] = payload.split(':', 2);
+    const part = Object.hasOwn(PAYLOAD_PARTS, prefix)
+      ? PAYLOAD_PARTS[prefix]
+      : undefined;
+    const parsed = JobChangedEventSchema.safeParse({
+      jobId,
+      parts: part ? [part] : [],
+    });
     if (!parsed.success) {
       this.logger.warn(
-        `Ignored a ${JOB_CHANGED_CHANNEL} payload that is not a job id`,
+        `Ignored a ${JOB_CHANGED_CHANNEL} payload that is not job:<id> or steps:<id>`,
       );
       return;
     }
-    this.events.next({ type: 'job-changed', jobId: parsed.data.jobId });
+    this.events.next({ type: JOB_CHANGED_EVENT, ...parsed.data });
   }
 
   private onListen(): void {
