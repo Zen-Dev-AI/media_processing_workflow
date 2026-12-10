@@ -9,7 +9,7 @@
 
 - [x] 2.1 Make `PostgresJobChangeFeed` parse the `job:`/`steps:` payloads into `{ type: 'job-changed', jobId, parts }` and log and ignore anything else, including a bare id (D1). Extend `postgres-job-change-feed.spec.ts` for both prefixes and the rejected forms.
 - [x] 2.2 Replace `JobEventStreams`' `map(formatEvent), share()` with the shared batching pipeline from D2: a 250 ms window opened by the first `job-changed` event, merged per job with the union of parts, written to every stream as one string; `resync` drops the pending window and goes out at once; feed completion drops the pending window and ends streams. Unit-test with the fake feed and fake timers: a burst within 250 ms gives one write with one event per job and combined parts; steady events still flush every 250 ms; `resync` is immediate and cancels the pending window; two streams get the same single write.
-- [ ] 2.3 Update `job-events.controller.spec.ts` for the new data shape (an emitted change arrives as `{"jobId":...,"parts":[...]}` after the window). Verify by hand: `curl -N -H "Authorization: Bearer <token>" localhost:3001/job-events` during a transcode shows at most one batch every 250 ms, with `"steps"` on progress-only events.
+- [x] 2.3 Update `job-events.controller.spec.ts` for the new data shape (an emitted change arrives as `{"jobId":...,"parts":[...]}` after the window). Verify by hand: `curl -N -H "Authorization: Bearer <token>" localhost:3001/job-events` during a transcode shows at most one batch every 250 ms, with `"steps"` on progress-only events.
 
 ## 3. Web
 
