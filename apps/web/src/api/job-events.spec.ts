@@ -83,12 +83,20 @@ describe('JobEventStream', () => {
 
     connections[0]!.send(`retry: 1000\n\n: heartbeat\n\n`);
     events.length = 0; // the resync on open
+    connections[0]!.send(
+      `event: job-changed\ndata: {"jobId":"${JOB_ID}","parts":["job","steps"]}\n\n`,
+    );
+    connections[0]!.send(
+      'event: job-changed\ndata: {"jobId":"nope","parts":["job"]}\n\n',
+    );
+    // The add-live-job-updates shape, without parts: ignored.
     connections[0]!.send(`event: job-changed\ndata: {"jobId":"${JOB_ID}"}\n\n`);
-    connections[0]!.send('event: job-changed\ndata: {"jobId":"nope"}\n\n');
     connections[0]!.send('event: job-changed\ndata: not json\n\n');
     await tick();
 
-    expect(events).toEqual([{ type: 'job-changed', jobId: JOB_ID }]);
+    expect(events).toEqual([
+      { type: 'job-changed', jobId: JOB_ID, parts: ['job', 'steps'] },
+    ]);
   });
 
   it('passes on resync events from the API', async () => {

@@ -212,14 +212,17 @@ test.describe('Set-aside events', () => {
     await expect(moveStatus).toContainText('Moving events back');
     // A move that started too soon after the event arrived can miss it (see
     // moveAllBack). A minute after the start the page shows that move's
-    // result and offers the action again; the user takes it.
+    // result and offers the action again. The page stops polling when the
+    // move ends, and SQS's count trails it, so what it shows then can be
+    // stale: the user reloads, and moves again only if the event is still
+    // there.
     await expect(async () => {
       if (await empty.isVisible()) return;
-      if (
-        (await moveBack.isEnabled()) &&
-        !(await moveStatus.textContent())?.includes('Moving')
-      ) {
-        await moveBack.click();
+      if (!(await moveStatus.textContent())?.includes('Moving')) {
+        await page.reload();
+        await expect(moveStatus.or(empty)).toBeVisible();
+        if (await empty.isVisible()) return;
+        if (await moveBack.isEnabled()) await moveBack.click();
       }
       await expect(empty).toBeVisible({ timeout: 20_000 });
     }).toPass({ timeout: 3 * QUEUE_SETTLE_TIMEOUT_MS });

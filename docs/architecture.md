@@ -237,19 +237,21 @@ The jobs page and the job page learn about changes from a server-sent event stre
 ```text
 worker / API write          Postgres                  API instance               browser
 jobs, job_steps   ------>  trigger: pg_notify  ---->  PostgresJobChangeFeed  -->  GET /job-events
-(any code path)            ('job_changed', id)        (one LISTEN connection)    (one per tab)
-                                                       JobEventStreams             |
-                                                                                   v
-                                                                          refetch GET /jobs, /jobs/:id
+(any code path)            ('job_changed',            (one LISTEN connection)    (one per tab)
+                            'job:<id>' or              JobEventStreams             |
+                            'steps:<id>')              (250 ms batches)            v
+                                                                    refetch GET /jobs/:id, and
+                                                                    GET /jobs for "job" changes
 ```
 
-- **Triggers announce every change.** Migration `0005_notify_job_changed.sql` adds `AFTER INSERT OR UPDATE` triggers on `jobs` and `job_steps` that send the job's id on the `job_changed` channel. No application code sends notifications, so no write site can forget to. Postgres sends them only when the transaction commits, and drops duplicates within one transaction.
+- **Triggers announce every change.** Migration `0005_notify_job_changed.sql` adds `AFTER INSERT OR UPDATE` triggers on `jobs` and `job_steps`; since `0006_notify_job_changed_parts.sql` they send `job:<id>` or `steps:<job id>` on the `job_changed` channel, so listeners know which table changed. No application code sends notifications, so no write site can forget to. Postgres sends them only when the transaction commits, and drops duplicates within one transaction.
 - **One listener per API instance.** `PostgresJobChangeFeed` listens over one dedicated connection (`createNotificationListener()` in `@repo/db`). Every instance hears every change, so a browser can be connected to any instance.
+- **Batched before fan-out.** Steps record progress every 2 s while transcoding, so changes come in bursts. `JobEventStreams` batches the feed once per instance: the first change opens a 250 ms window; when it closes, each changed job is written once with its parts combined, as one write to every open stream. A fixed window (not restarted by each change) keeps steady progress flowing out every 250 ms. `resync` skips the window.
 - **The stream.** `GET /job-events` (signed in, bearer token) sends:
-  - `event: job-changed` with `{"jobId": ...}` for each change;
+  - `event: job-changed` with `{"jobId": ..., "parts": [...]}`: `"job"` when the job itself changed (the fields the jobs list shows), `"steps"` when its steps changed, progress included;
   - `event: resync` when the listener has reconnected, since notifications sent while it was disconnected are lost;
   - a `: heartbeat` comment every `JOB_EVENTS_HEARTBEAT_MS`, so idle proxies keep the connection open.
-- **Events are invalidations.** They carry only the id; pages refetch through the normal endpoints, so signed links and access rules stay in one place.
+- **Events are invalidations.** They carry only the id and the parts; pages refetch through the normal endpoints, so signed links and access rules stay in one place. A job page refetches its job for either part; the jobs list refetches only for `"job"`, since it shows no step fields.
 - **Limits.** A stream ends when the access token it was opened with expires; the client refreshes and reconnects. Each instance accepts `JOB_EVENTS_MAX_STREAMS` open streams and answers 503 beyond that.
 - **Later, on AWS:** the listener needs a direct database connection (RDS Proxy pins `LISTEN` sessions), the heartbeat (15 s) must stay under the load balancer's idle timeout (60 s by default), and any response compression must skip `text/event-stream`.
 

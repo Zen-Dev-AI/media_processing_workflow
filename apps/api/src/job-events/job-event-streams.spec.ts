@@ -4,11 +4,18 @@ import type { EnvConfig } from '../config/env.schema.js';
 import { FakeJobChangeFeed } from './fake-job-change-feed.factory.js';
 import {
   HEARTBEAT,
+  JOB_EVENTS_BATCH_MS,
   JobEventStreams,
   type StreamSink,
 } from './job-event-streams.js';
 
 const JOB_ID = '0b9f3c1e-5a8d-4c2b-9e7f-1a2b3c4d5e6f';
+const OTHER_JOB_ID = '1c8e2d3f-6b9a-4d1c-8f7e-2b3c4d5e6f7a';
+const RESYNC = 'event: resync\ndata: {}\n\n';
+
+/** The SSE text of one `job-changed` event. */
+const changed = (jobId: string, parts: string[]) =>
+  `event: job-changed\ndata: ${JSON.stringify({ jobId, parts })}\n\n`;
 const HEARTBEAT_MS = 15_000;
 const FIFTEEN_MINUTES = 15 * 60_000;
 
@@ -46,19 +53,77 @@ describe('JobEventStreams', () => {
     vi.useRealTimers();
   });
 
-  it('starts with a retry line, then writes each feed event as SSE', () => {
+  it('starts with a retry line, then writes a window of changes as SSE', () => {
     const streams = new JobEventStreams(feed, config());
     const { sink, chunks } = recordingSink();
     streams.open(sink, Date.now() + FIFTEEN_MINUTES);
 
-    feed.emit({ type: 'job-changed', jobId: JOB_ID });
-    feed.emit({ type: 'resync' });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['steps'] });
+    vi.advanceTimersByTime(JOB_EVENTS_BATCH_MS - 1);
+    expect(chunks).toEqual(['retry: 1000\n\n']);
+    vi.advanceTimersByTime(1);
 
-    expect(chunks).toEqual([
-      'retry: 1000\n\n',
-      `event: job-changed\ndata: {"jobId":"${JOB_ID}"}\n\n`,
-      'event: resync\ndata: {}\n\n',
+    expect(chunks).toEqual(['retry: 1000\n\n', changed(JOB_ID, ['steps'])]);
+  });
+
+  it('writes a burst once, each job named once with its parts combined', () => {
+    const streams = new JobEventStreams(feed, config());
+    const { sink, chunks } = recordingSink();
+    streams.open(sink, Date.now() + FIFTEEN_MINUTES);
+
+    for (let i = 0; i < 5; i++) {
+      feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['steps'] });
+    }
+    feed.emit({ type: 'job-changed', jobId: OTHER_JOB_ID, parts: ['job'] });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['job'] });
+    vi.advanceTimersByTime(JOB_EVENTS_BATCH_MS);
+
+    expect(chunks.slice(1)).toEqual([
+      changed(JOB_ID, ['job', 'steps']) + changed(OTHER_JOB_ID, ['job']),
     ]);
+  });
+
+  it('keeps writing every window while changes keep coming', () => {
+    const streams = new JobEventStreams(feed, config());
+    const { sink, chunks } = recordingSink();
+    streams.open(sink, Date.now() + FIFTEEN_MINUTES);
+
+    for (let ms = 0; ms < 4 * JOB_EVENTS_BATCH_MS; ms += 50) {
+      feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['steps'] });
+      vi.advanceTimersByTime(50);
+    }
+
+    expect(chunks.slice(1)).toEqual(
+      Array<string>(4).fill(changed(JOB_ID, ['steps'])),
+    );
+  });
+
+  it('sends resync at once and drops the pending window', () => {
+    const streams = new JobEventStreams(feed, config());
+    const { sink, chunks } = recordingSink();
+    streams.open(sink, Date.now() + FIFTEEN_MINUTES);
+
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['job'] });
+    feed.emit({ type: 'resync' });
+    expect(chunks.slice(1)).toEqual([RESYNC]);
+
+    vi.advanceTimersByTime(JOB_EVENTS_BATCH_MS);
+    expect(chunks.slice(1)).toEqual([RESYNC]);
+  });
+
+  it('gives every stream the same single write per window', () => {
+    const streams = new JobEventStreams(feed, config());
+    const first = recordingSink();
+    const second = recordingSink();
+    streams.open(first.sink, Date.now() + FIFTEEN_MINUTES);
+    streams.open(second.sink, Date.now() + FIFTEEN_MINUTES);
+
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['steps'] });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['steps'] });
+    vi.advanceTimersByTime(JOB_EVENTS_BATCH_MS);
+
+    expect(first.chunks.slice(1)).toEqual([changed(JOB_ID, ['steps'])]);
+    expect(second.chunks).toEqual(first.chunks);
   });
 
   it('sends a heartbeat comment on every interval', () => {
@@ -82,7 +147,7 @@ describe('JobEventStreams', () => {
     expect(ended()).toBe(true);
 
     const written = chunks.length;
-    feed.emit({ type: 'job-changed', jobId: JOB_ID });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['job'] });
     vi.advanceTimersByTime(HEARTBEAT_MS);
     expect(chunks).toHaveLength(written);
     expect(streams.size).toBe(0);
@@ -135,19 +200,23 @@ describe('JobEventStreams', () => {
     expect(feed.observed).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     expect(streams.size).toBe(0);
-    feed.emit({ type: 'job-changed', jobId: JOB_ID });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['job'] });
+    vi.advanceTimersByTime(JOB_EVENTS_BATCH_MS);
     expect(chunks).toEqual(['retry: 1000\n\n']);
     expect(ended()).toBe(false);
   });
 
-  it('ends every stream when the feed ends (shutdown)', () => {
+  it('ends every stream when the feed ends (shutdown), dropping a pending window', () => {
     const streams = new JobEventStreams(feed, config());
-    const { sink, ended } = recordingSink();
+    const { sink, chunks, ended } = recordingSink();
     streams.open(sink, Date.now() + FIFTEEN_MINUTES);
 
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['job'] });
     feed.complete();
 
     expect(ended()).toBe(true);
     expect(streams.size).toBe(0);
+    expect(chunks).toEqual(['retry: 1000\n\n']);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

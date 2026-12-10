@@ -184,7 +184,7 @@ export class JobEventStream {
     }
     const parsed = JobChangedEventSchema.safeParse(json);
     if (parsed.success) {
-      this.emit({ type: JOB_CHANGED_EVENT, jobId: parsed.data.jobId });
+      this.emit({ type: JOB_CHANGED_EVENT, ...parsed.data });
     }
   }
 

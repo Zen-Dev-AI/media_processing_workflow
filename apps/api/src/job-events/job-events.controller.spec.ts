@@ -100,14 +100,15 @@ describe('JobEventsController', () => {
     expect(res.headers.get('x-accel-buffering')).toBe('no');
   });
 
-  it('delivers feed events on the open stream', async () => {
+  it('delivers feed events on the open stream, batched per window', async () => {
     const res = await open();
     await readUntil(res, 'retry: 1000');
 
-    feed.emit({ type: 'job-changed', jobId: JOB_ID });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['steps'] });
+    feed.emit({ type: 'job-changed', jobId: JOB_ID, parts: ['job'] });
 
     expect(await readUntil(res, '\n\n')).toBe(
-      `event: job-changed\ndata: {"jobId":"${JOB_ID}"}\n\n`,
+      `event: job-changed\ndata: {"jobId":"${JOB_ID}","parts":["job","steps"]}\n\n`,
     );
   });
 

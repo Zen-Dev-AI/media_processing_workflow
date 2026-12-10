@@ -28,7 +28,7 @@ describe('createJobInvalidator', () => {
   it("refetches the list and the job's page 250 ms after a change", () => {
     const { invalidator, invalidateQueries, keys } = setup();
 
-    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
     vi.advanceTimersByTime(249);
     expect(invalidateQueries).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
@@ -38,12 +38,36 @@ describe('createJobInvalidator', () => {
     expect(invalidateQueries.mock.calls[0]).toHaveLength(1);
   });
 
+  it("refetches only the job's page for a steps-only change", () => {
+    const { invalidator, keys } = setup();
+
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['steps'] });
+    invalidator.onEvent({ type: 'job-changed', jobId: B, parts: ['steps'] });
+    vi.advanceTimersByTime(250);
+
+    expect(keys()).toEqual([jobKeys.detail(A), jobKeys.detail(B)]);
+  });
+
+  it('refetches the list once any change in the batch is to a job itself', () => {
+    const { invalidator, keys } = setup();
+
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['steps'] });
+    invalidator.onEvent({ type: 'job-changed', jobId: B, parts: ['job'] });
+    vi.advanceTimersByTime(250);
+
+    expect(keys()).toEqual([
+      jobKeys.list(),
+      jobKeys.detail(A),
+      jobKeys.detail(B),
+    ]);
+  });
+
   it('batches a burst into one refetch per job', () => {
     const { invalidator, keys } = setup();
 
     for (let i = 0; i < 5; i++) {
-      invalidator.onEvent({ type: 'job-changed', jobId: A });
-      invalidator.onEvent({ type: 'job-changed', jobId: B });
+      invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
+      invalidator.onEvent({ type: 'job-changed', jobId: B, parts: ['job'] });
     }
     vi.advanceTimersByTime(250);
 
@@ -57,7 +81,7 @@ describe('createJobInvalidator', () => {
   it('refetches every job query on resync', () => {
     const { invalidator, keys } = setup();
 
-    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
     invalidator.onEvent({ type: 'resync' });
     vi.advanceTimersByTime(250);
 
@@ -67,9 +91,9 @@ describe('createJobInvalidator', () => {
   it('starts a new batch after flushing', async () => {
     const { invalidator, keys } = setup();
 
-    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
     await vi.advanceTimersByTimeAsync(250);
-    invalidator.onEvent({ type: 'job-changed', jobId: B });
+    invalidator.onEvent({ type: 'job-changed', jobId: B, parts: ['job'] });
     await vi.advanceTimersByTimeAsync(250);
 
     expect(keys()).toEqual([
@@ -90,11 +114,11 @@ describe('createJobInvalidator', () => {
     );
     const invalidator = createJobInvalidator({ invalidateQueries });
 
-    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
     await vi.advanceTimersByTimeAsync(250);
     expect(invalidateQueries).toHaveBeenCalledTimes(2);
 
-    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(invalidateQueries).toHaveBeenCalledTimes(2);
 
@@ -109,7 +133,7 @@ describe('createJobInvalidator', () => {
   it('drops a pending batch when disposed', () => {
     const { invalidator, invalidateQueries } = setup();
 
-    invalidator.onEvent({ type: 'job-changed', jobId: A });
+    invalidator.onEvent({ type: 'job-changed', jobId: A, parts: ['job'] });
     invalidator.dispose();
     vi.advanceTimersByTime(1_000);
 

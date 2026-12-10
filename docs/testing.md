@@ -80,10 +80,11 @@ Playwright tests live in `apps/e2e/tests/` and are configured in `apps/e2e/playw
   - **Run time:** the two tests take about 2 to 4 minutes of the suite's total.
 
 - **Live update tests (`tests/live-updates.spec.ts`):**
-  - **API:** `GET /job-events` answers 401 without a token. With one, an upload sends `job-changed` events naming its job. The stream never ends, so the test reads it with Node's `fetch` and aborts it, not with Playwright's request client, which waits for the whole body.
+  - **API:** `GET /job-events` answers 401 without a token. With one, an upload sends `job-changed` events naming its job, with `"job"` in their parts (the job row) and with `"steps"` (its steps). The stream never ends, so the test reads it with Node's `fetch` and aborts it, not with Playwright's request client, which waits for the whole body.
   - **Job page:** follows a job to `awaiting_review`, then stays quiet for 7 s, with no requests for the job where polling would make three. An approval made through the API then shows as `succeeded`.
   - **Fallback:** `page.route('**/job-events', (route) => route.abort())` blocks the stream, and the same job page still reaches `awaiting_review` and `succeeded`, now by polling (at least two requests in the 7 s).
   - The suite's database gets the `notify_job_changed` triggers from the migrations like any other schema change; the worker needs nothing new.
+  - Batching (250 ms windows) and the jobs list ignoring steps-only changes are covered by unit tests (`job-event-streams.spec.ts`, `job-invalidator.spec.ts`), not here: timing a window or counting list refetches in a browser would be flaky.
 
 ### Running E2E Tests Locally
 

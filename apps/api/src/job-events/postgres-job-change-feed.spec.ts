@@ -51,18 +51,28 @@ describe('PostgresJobChangeFeed', () => {
     );
   });
 
-  it('reports a notified job id as job-changed, and nothing on the first listen', async () => {
+  it('reports job:<id> and steps:<id> as job-changed with that part, and nothing on the first listen', async () => {
     const { notify, events } = await startedFeed();
 
-    notify(JOB_ID);
+    notify(`job:${JOB_ID}`);
+    notify(`steps:${JOB_ID}`);
 
-    expect(events).toEqual([{ type: 'job-changed', jobId: JOB_ID }]);
+    expect(events).toEqual([
+      { type: 'job-changed', jobId: JOB_ID, parts: ['job'] },
+      { type: 'job-changed', jobId: JOB_ID, parts: ['steps'] },
+    ]);
   });
 
-  it('ignores a payload that is not a job id', async () => {
+  it.each([
+    ['a bare job id (the 0005 payload)', JOB_ID],
+    ['an unknown part', `progress:${JOB_ID}`],
+    ['an inherited property name', `constructor:${JOB_ID}`],
+    ['a malformed id', 'job:not-a-uuid'],
+    ['a part without an id', 'steps:'],
+  ])('ignores %s', async (_name, payload) => {
     const { notify, events } = await startedFeed();
 
-    notify('not-a-uuid');
+    notify(payload);
 
     expect(events).toEqual([]);
   });
