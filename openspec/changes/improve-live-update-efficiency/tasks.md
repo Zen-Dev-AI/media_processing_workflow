@@ -24,7 +24,7 @@
 ## 5. Verification
 
 - [x] 5.1 Run from the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check`, `pnpm turbo test`, and `pnpm db:generate` (no new changes) and `pnpm db:migrate`.
-- [ ] 5.2 Run `pnpm test:e2e` twice in a row with the `e2e` stage deployed; both runs pass. Then decide with the user whether to destroy the `dev` and `e2e` stages.
+- [x] 5.2 Run `pnpm test:e2e` twice in a row with the `e2e` stage deployed; both runs pass. Then decide with the user whether to destroy the `dev` and `e2e` stages.
 
 ## Workflow follow-up
 
