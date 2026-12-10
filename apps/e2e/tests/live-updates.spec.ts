@@ -8,17 +8,31 @@ import {
 } from '../fixtures/uploads.js';
 import { API_URL } from '../setup/env.js';
 
-// Live job updates (add-live-job-updates): GET /job-events, and the job page
-// following it instead of polling, or polling when it cannot.
+// Live job updates (add-live-job-updates, improve-live-update-efficiency):
+// GET /job-events, and the job page following it instead of polling, or
+// polling when it cannot.
 
 /** Longer than three polling intervals (2 s each). */
 const QUIET_WINDOW_MS = 7_000;
 
+/** The parts named in every `job-changed` event for `jobId` in `received`. */
+function partsSeen(received: string, jobId: string): Set<string> {
+  const seen = new Set<string>();
+  for (const [, data] of received.matchAll(
+    /event: job-changed\ndata: (.*)\n/g,
+  )) {
+    const event = JSON.parse(data!) as { jobId: string; parts: string[] };
+    if (event.jobId === jobId) for (const part of event.parts) seen.add(part);
+  }
+  return seen;
+}
+
 /**
  * Reads GET /job-events with Node's fetch (Playwright's request client
- * waits for the whole body, and this one never ends) until `text` appears.
+ * waits for the whole body, and this one never ends) until the job that
+ * `start` creates has had events for both its own row and its steps.
  */
-async function readStreamUntil(
+async function readJobEvents(
   accessToken: string,
   start: () => Promise<string>,
 ): Promise<{ jobId: string; received: string }> {
@@ -36,9 +50,8 @@ async function readStreamUntil(
     expect(received).toContain('retry: 1000');
 
     const jobId = await start();
-    const expected = `event: job-changed\ndata: {"jobId":"${jobId}"}\n\n`;
-    const deadline = Date.now() + 30_000;
-    while (!received.includes(expected) && Date.now() < deadline) {
+    const deadline = Date.now() + 60_000;
+    while (partsSeen(received, jobId).size < 2 && Date.now() < deadline) {
       const { value, done } = await reader.read();
       if (done) break;
       received += value;
@@ -79,17 +92,20 @@ test.describe('Job events (API)', () => {
     expect(res.status).toBe(401);
   });
 
-  test('an upload sends job-changed events naming its job', async ({
+  test('an upload sends job-changed events naming its job, for the job and for its steps', async ({
     account,
     request,
   }) => {
-    const { jobId, received } = await readStreamUntil(account.accessToken, () =>
+    const { jobId, received } = await readJobEvents(account.accessToken, () =>
       uploadFixture(request, 'clip.mp4', 'video/mp4'),
     );
 
-    expect(received).toContain(
-      `event: job-changed\ndata: {"jobId":"${jobId}"}\n\n`,
+    expect(received).toMatch(
+      new RegExp(
+        `event: job-changed\\ndata: \\{"jobId":"${jobId}","parts":\\[`,
+      ),
     );
+    expect([...partsSeen(received, jobId)].sort()).toEqual(['job', 'steps']);
   });
 });
 

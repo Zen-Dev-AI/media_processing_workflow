@@ -18,7 +18,7 @@
 
 ## 4. End to end and docs
 
-- [ ] 4.1 Extend `apps/e2e/tests/live-updates.spec.ts`: the stream's `job-changed` data for an upload includes `parts` with `"job"`, and step events have `"steps"`. Run the live update tests with the `e2e` stage deployed (`pnpm infra:deploy e2e`, then `pnpm test:e2e -- live-updates`).
+- [x] 4.1 Extend `apps/e2e/tests/live-updates.spec.ts`: the stream's `job-changed` data for an upload includes `parts` with `"job"`, and step events have `"steps"`. Run the live update tests with the `e2e` stage deployed (`pnpm infra:deploy e2e`, then `pnpm test:e2e -- live-updates`).
 - [x] 4.2 Update `docs/architecture.md` (Live Job Updates: payload, batching, list vs job refetches) and `docs/testing.md` (live update tests).
 
 ## 5. Verification
