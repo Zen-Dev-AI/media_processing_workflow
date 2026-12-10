@@ -13,8 +13,9 @@ import {
 import { insertJob, insertSteps } from '../jobs/jobs.factory.js';
 import { JOB_CHANGED_CHANNEL } from './postgres-job-change-feed.js';
 
-// The notify_job_changed triggers from migration 0005 (design D2), run
-// against PGlite with the real migrations.
+// The notify_job_changed triggers (migration 0005, add-live-job-updates
+// D2; payload from 0006, improve-live-update-efficiency D1), run against
+// PGlite with the real migrations.
 describe('job change triggers', () => {
   let testDb: TestDb;
   let notified: string[];
@@ -46,13 +47,13 @@ describe('job change triggers', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 
-  it('announces a new job with its id', async () => {
+  it('announces a new job as job:<id>', async () => {
     const job = await insertJob(testDb.db);
 
-    await vi.waitFor(() => expect(notified).toEqual([job.id]));
+    await vi.waitFor(() => expect(notified).toEqual([`job:${job.id}`]));
   });
 
-  it('announces an updated job with its id', async () => {
+  it('announces an updated job as job:<id>', async () => {
     const job = await insertJob(testDb.db);
     await settled();
     notified = [];
@@ -62,10 +63,10 @@ describe('job change triggers', () => {
       .set({ status: 'running' })
       .where(eq(jobs.id, job.id));
 
-    await vi.waitFor(() => expect(notified).toEqual([job.id]));
+    await vi.waitFor(() => expect(notified).toEqual([`job:${job.id}`]));
   });
 
-  it("announces a step change with its job's id", async () => {
+  it('announces a step change as steps:<job id>', async () => {
     const job = await insertJob(testDb.db, { status: 'running' });
     await insertSteps(testDb.db, job.id);
     await settled();
@@ -76,10 +77,10 @@ describe('job change triggers', () => {
       .set({ status: 'running' })
       .where(and(eq(jobSteps.jobId, job.id), eq(jobSteps.name, 'probe')));
 
-    await vi.waitFor(() => expect(notified).toEqual([job.id]));
+    await vi.waitFor(() => expect(notified).toEqual([`steps:${job.id}`]));
   });
 
-  it('sends one notification for a transaction touching a job and its steps', async () => {
+  it('sends one notification per table for a transaction touching a job and its steps', async () => {
     const job = await insertJob(testDb.db, { status: 'running' });
     await insertSteps(testDb.db, job.id);
     await settled();
@@ -96,9 +97,10 @@ describe('job change triggers', () => {
         .where(eq(jobSteps.jobId, job.id));
     });
 
-    await vi.waitFor(() => expect(notified).toEqual([job.id]));
+    const expected = [`job:${job.id}`, `steps:${job.id}`];
+    await vi.waitFor(() => expect(notified).toEqual(expected));
     await settled();
-    expect(notified).toEqual([job.id]);
+    expect(notified).toEqual(expected);
   });
 
   it('sends nothing for a guarded update that matches no row', async () => {

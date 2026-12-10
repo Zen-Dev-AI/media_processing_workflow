@@ -43,6 +43,13 @@
       "when": 1796836513531,
       "tag": "0005_notify_job_changed",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796919966230,
+      "tag": "0006_notify_job_changed_parts",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,7 @@
 ## 1. Contracts and database
 
 - [x] 1.1 In `packages/contracts/src/job-events.ts`, add `JOB_CHANGE_PARTS` (`'job'`, `'steps'`) and `parts` to `JobChangedEventSchema` (non-empty, no duplicates) and to the `JobEvent` type (D3). Unit-test the schema: each part alone, both, empty or unknown or duplicated parts rejected. Verify with `pnpm --filter @repo/contracts test`.
-- [ ] 1.2 Add a Drizzle custom migration (`drizzle-kit generate --custom`) that replaces `notify_job_changed()` so it sends `job:<id>` for `jobs` and `steps:<job_id>` for `job_steps` (D1), with a comment explaining why. Update the PGlite trigger spec (`job-change-trigger.spec.ts`): a job insert or update notifies `job:<id>`; a step update notifies `steps:<job id>`; a guarded update that matches no row sends nothing. Apply with `pnpm db:migrate` and check the payload by hand (`LISTEN job_changed;` in psql, then `UPDATE jobs ...`).
+- [x] 1.2 Add a Drizzle custom migration (`drizzle-kit generate --custom`) that replaces `notify_job_changed()` so it sends `job:<id>` for `jobs` and `steps:<job_id>` for `job_steps` (D1), with a comment explaining why. Update the PGlite trigger spec (`job-change-trigger.spec.ts`): a job insert or update notifies `job:<id>`; a step update notifies `steps:<job id>`; a guarded update that matches no row sends nothing. Apply with `pnpm db:migrate` and check the payload by hand (`LISTEN job_changed;` in psql, then `UPDATE jobs ...`).
 
 ## 2. API: parse and batch
 
