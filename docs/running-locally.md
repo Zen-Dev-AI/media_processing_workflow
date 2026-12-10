@@ -390,7 +390,8 @@ pnpm --filter @repo/web start
 
    ```bash
    curl -N http://localhost:3001/job-events -H "authorization: Bearer $TOKEN"
-   # Expected: retry: 1000, then "event: job-changed / data: {"jobId":"..."}" for each job or step change,
+   # Expected: retry: 1000, then "event: job-changed / data: {"jobId":"...","parts":["job","steps"]}"
+   # (at most one per job every 250 ms; "job" for the job itself, "steps" for its steps),
    # and ": heartbeat" every 15 s. The stream ends when the token expires (15 min).
    ```
 
