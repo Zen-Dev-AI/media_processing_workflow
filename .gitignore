@@ -25,3 +25,6 @@ test-results/
 *.log
 .DS_Store
 Thumbs.db
+
+# Claude desktop app preview servers (per machine)
+.claude/launch.json
