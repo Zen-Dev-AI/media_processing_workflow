@@ -29,7 +29,7 @@ The order follows the vertical slice (contracts, db, api, web, e2e). There's no 
 
 ## 5. Verification
 
-- [ ] 5.1 Run from the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`. Then decide with the user whether to destroy the `e2e` stage.
+- [x] 5.1 Run from the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`. Then decide with the user whether to destroy the `e2e` stage.
 
 ## Workflow follow-up
 
