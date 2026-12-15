@@ -24,8 +24,8 @@ The order follows the vertical slice (contracts, db, api, web, e2e). There's no 
 
 ## 4. End to end
 
-- [ ] 4.1 In `apps/e2e/playwright.config.ts`, set `DEV_USER_EMAIL`, `DEV_USER_PASSWORD`, `VITE_DEV_USER_EMAIL` and `VITE_DEV_USER_PASSWORD` to `''` for the API and web servers (D7), with a comment saying why. There's no new e2e test: the pre-fill and the seeding are development-only behaviors, and the suite deliberately runs without them. They're covered by the unit and integration tests above and the check in 3.3. Say so in `docs/testing.md`.
-- [ ] 4.2 Run `pnpm test:e2e` with the `e2e` stage deployed and the local `.env` files filled in. All tests pass, and `app_db_test` has no `admin@test.com` account afterwards.
+- [x] 4.1 In `apps/e2e/playwright.config.ts`, set `DEV_USER_EMAIL`, `DEV_USER_PASSWORD`, `VITE_DEV_USER_EMAIL` and `VITE_DEV_USER_PASSWORD` to `''` for the API and web servers (D7), with a comment saying why. There's no new e2e test: the pre-fill and the seeding are development-only behaviors, and the suite deliberately runs without them. They're covered by the unit and integration tests above and the check in 3.3. Say so in `docs/testing.md`.
+- [x] 4.2 Run `pnpm test:e2e` with the `e2e` stage deployed and the local `.env` files filled in. All tests pass, and `app_db_test` has no `admin@test.com` account afterwards.
 
 ## 5. Verification
 
