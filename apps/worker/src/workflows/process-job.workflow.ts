@@ -101,6 +101,11 @@ const {
 
 /** A failure already recorded on the job; rethrown so the run fails too. */
 const STEP_FAILED = 'StepFailed';
+/**
+ * The job was not `running` after markRunning (it already ended, or is
+ * missing), so the run stops without touching it (stop-run-for-ended-job D2).
+ */
+const JOB_NOT_RUNNABLE = 'JobNotRunnable';
 
 /**
  * One run per job; the workflow ID is the job id (walking-skeleton D5).
@@ -147,7 +152,16 @@ export async function processJob(
   );
 
   try {
-    await markRunning(jobId);
+    const status = await markRunning(jobId);
+    // `undefined` is a result recorded before markRunning returned a status:
+    // such a run carries on as it did then, so it replays (design D3).
+    if (status !== undefined && status !== 'running') {
+      throw ApplicationFailure.create({
+        type: JOB_NOT_RUNNABLE,
+        message: `Job is ${status ?? 'missing'}; processing skipped`,
+        nonRetryable: true,
+      });
+    }
     const metadata = await runSourceSteps(jobId);
     await runOutputSteps(jobId, metadata);
     // Open the gate first: the API may see `awaiting_review` in Postgres as
@@ -159,7 +173,10 @@ export async function processJob(
     await condition(() => result !== undefined);
     return result!;
   } catch (err) {
-    if (err instanceof ApplicationFailure && err.type === STEP_FAILED) {
+    if (
+      err instanceof ApplicationFailure &&
+      (err.type === STEP_FAILED || err.type === JOB_NOT_RUNNABLE)
+    ) {
       throw err;
     }
     // Anything else (a bug, or a failure outside a step) still ends the job.

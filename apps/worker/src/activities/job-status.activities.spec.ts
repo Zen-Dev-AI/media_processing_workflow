@@ -110,6 +110,43 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
 
       expect(await getJob(testDb.db, job.id)).toEqual(job);
     });
+
+    // stop-run-for-ended-job D1: the workflow decides from this whether to go on.
+    describe('returns the job status', () => {
+      it('returns running for a queued job', async () => {
+        const job = await insertJob(testDb.db, 'queued');
+
+        await expect(activities.markRunning(job.id)).resolves.toBe('running');
+      });
+
+      it('returns running on a repeat and keeps the step records', async () => {
+        const job = await insertJob(testDb.db, 'queued');
+        await activities.markRunning(job.id);
+        const steps = await getSteps(testDb.db, job.id);
+
+        await expect(activities.markRunning(job.id)).resolves.toBe('running');
+
+        expect(await getSteps(testDb.db, job.id)).toEqual(steps);
+      });
+
+      it('returns failed for a job the API marked failed, and leaves it as it is', async () => {
+        const job = await insertJob(testDb.db, 'failed', {
+          errorMessage: 'Could not start processing',
+          completedAt: new Date(),
+        });
+
+        await expect(activities.markRunning(job.id)).resolves.toBe('failed');
+
+        expect(await getJob(testDb.db, job.id)).toEqual(job);
+        expect(await getSteps(testDb.db, job.id)).toEqual([]);
+      });
+
+      it('returns null for an unknown job', async () => {
+        await expect(
+          activities.markRunning('00000000-0000-4000-8000-000000000000'),
+        ).resolves.toBeNull();
+      });
+    });
   });
 
   describe('markFailed', () => {
@@ -357,11 +394,5 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
         expect(await getSteps(testDb.db, job.id)).toEqual(before);
       },
     );
-  });
-
-  it('ignores unknown job ids', async () => {
-    await expect(
-      activities.markRunning('00000000-0000-4000-8000-000000000000'),
-    ).resolves.toBeUndefined();
   });
 });
