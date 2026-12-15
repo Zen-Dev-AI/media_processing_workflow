@@ -1,6 +1,8 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   CopyObjectCommand,
   DeleteObjectCommand,
@@ -22,13 +24,20 @@ import {
 import { S3_CLIENT } from '../aws/s3.module.js';
 import type { EnvConfig } from '../config/env.schema.js';
 import {
+  type DownloadOptions,
   HLS_PLAYLIST_CONTENT_TYPE,
   HLS_SEGMENT_CONTENT_TYPE,
   type MediaStorage,
   SourceMissingError,
 } from './media-storage.js';
 
-/** How long a signed read URL for ffprobe stays valid. */
+/**
+ * How long a signed read URL stays valid. Probe and thumbnail activities
+ * time out after 2 minutes, well inside it. The URL can stop working
+ * earlier: it is signed with the role's temporary credentials and lasts no
+ * longer than they do (at least 5 minutes, as the SDK refreshes them before
+ * then). Longer runs download the source instead (harden-for-growth D3).
+ */
 export const READ_URL_TTL_SECONDS = 5 * 60;
 
 /** Segments stored at once for one rendition. */
@@ -91,6 +100,25 @@ export class S3MediaStorage implements MediaStorage {
       new GetObjectCommand({ Bucket: this.mediaBucket, Key: sourceKey(jobId) }),
       { expiresIn: READ_URL_TTL_SECONDS },
     );
+  }
+
+  async downloadSource(
+    jobId: string,
+    path: string,
+    options: DownloadOptions = {},
+  ): Promise<void> {
+    const { Body } = await this.s3.send(
+      new GetObjectCommand({ Bucket: this.mediaBucket, Key: sourceKey(jobId) }),
+      { abortSignal: options.signal },
+    );
+    if (!(Body instanceof Readable)) {
+      throw new Error(`Job ${jobId}: the source has no readable body`);
+    }
+    const { onData } = options;
+    if (onData) Body.on('data', (chunk: Buffer) => onData(chunk.length));
+    // One GET streamed to disk. Unlike ffmpeg reading a URL, nothing is
+    // requested again later, when credentials may have rotated.
+    await pipeline(Body, createWriteStream(path), { signal: options.signal });
   }
 
   async putOutputFile(

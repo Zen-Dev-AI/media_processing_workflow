@@ -103,6 +103,45 @@ describe('JobsController', () => {
       headers: auth ? { authorization: auth } : {},
     });
 
+  describe('GET /jobs', () => {
+    it('returns one page and the cursor for the next', async () => {
+      for (let day = 1; day <= 3; day++) {
+        await insertJob(testDb.db, {
+          createdAt: new Date(`2026-01-0${day}T00:00:00.000Z`),
+        });
+      }
+
+      const first = await get('/jobs?limit=2');
+      expect(first.status).toBe(200);
+      const page = (await first.json()) as {
+        jobs: { createdAt: string }[];
+        nextCursor: string | null;
+      };
+      expect(page.jobs.map((j) => j.createdAt)).toEqual([
+        '2026-01-03T00:00:00.000Z',
+        '2026-01-02T00:00:00.000Z',
+      ]);
+      expect(page.nextCursor).toEqual(expect.any(String));
+
+      const next = await get(`/jobs?limit=2&cursor=${page.nextCursor}`);
+      expect(await next.json()).toMatchObject({
+        jobs: [{ createdAt: '2026-01-01T00:00:00.000Z' }],
+        nextCursor: null,
+      });
+    });
+
+    it.each(['limit=0', 'limit=101', 'limit=abc', 'cursor=not-a-uuid'])(
+      'answers 400 for %s',
+      async (query) => {
+        expect((await get(`/jobs?${query}`)).status).toBe(400);
+      },
+    );
+
+    it('answers 401 without a token', async () => {
+      expect((await get('/jobs', null)).status).toBe(401);
+    });
+  });
+
   describe('GET /jobs/:id', () => {
     it('returns the job with its steps and outputs', async () => {
       const job = await insertJob(testDb.db, { status: 'awaiting_review' });

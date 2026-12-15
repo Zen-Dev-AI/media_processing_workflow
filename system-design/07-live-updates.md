@@ -57,6 +57,8 @@ $$;
 -- AFTER INSERT OR UPDATE ... FOR EACH ROW triggers on jobs and job_steps (migration 0005)
 ```
 
+One exception since migration 0007: an update of `jobs` that changes only `reconciled_at` (the reconciler's check time) sends nothing, because no page shows it (_harden-for-growth D1_).
+
 Properties of `NOTIFY` that make this fit well:
 
 - **Delivered only on commit.** Listeners never hear about a change that rolled back.

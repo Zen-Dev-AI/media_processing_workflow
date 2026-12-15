@@ -342,16 +342,18 @@ Note that `rejected` **completes** the run (it returns a result) while a failure
 
 Status writes retry until they succeed, so a database outage only delays them. What remains are runs that ended **from outside** the workflow code: terminated, reset or timed out by an operator in the Temporal UI. Their jobs would say `running` forever.
 
-A **Temporal Schedule**, `reconcile-jobs-<task queue>`, starts the `reconcileJobs` workflow every `RECONCILE_INTERVAL` (2 minutes) with overlap policy `SKIP`. The worker creates it at startup, or updates it if it exists, keeping its paused state. The workflow finds open jobs (`queued`, `running`, `awaiting_review`) untouched for 2 minutes, up to 100, and describes each one's run:
+A **Temporal Schedule**, `reconcile-jobs-<task queue>`, starts the `reconcileJobs` workflow every `RECONCILE_INTERVAL` (2 minutes) with overlap policy `SKIP`. The worker creates it at startup, or updates it if it exists, keeping its paused state. The workflow finds open jobs (`queued`, `running`, `awaiting_review`) not seen alive for 2 minutes, least recently seen first, up to 100, and describes each one's run:
 
-| Run status                             | Job becomes                                           |
-| -------------------------------------- | ----------------------------------------------------- |
-| `RUNNING`, or no run                   | unchanged (a job waiting for review is never touched) |
-| `COMPLETED`                            | `succeeded` or `rejected`, from the run's result      |
-| `FAILED`                               | `failed`, with the run's failure message              |
-| `TERMINATED`, `TIMED_OUT`, `CANCELLED` | `failed`: "Processing ended unexpectedly"             |
+| Run status                             | Job becomes                                      |
+| -------------------------------------- | ------------------------------------------------ |
+| `RUNNING`, or no run                   | unchanged; only its check time is recorded       |
+| `COMPLETED`                            | `succeeded` or `rejected`, from the run's result |
+| `FAILED`                               | `failed`, with the run's failure message         |
+| `TERMINATED`, `TIMED_OUT`, `CANCELLED` | `failed`: "Processing ended unexpectedly"        |
 
 Its `running` steps then fail with the same message, and its `pending` steps are skipped, through the same guarded writes, so a reconcile racing a late status write cannot overwrite a final status.
+
+**Seen alive** means written, or found still running by a check, which records `reconciled_at` (_harden-for-growth D1_). Jobs that legitimately wait, for review or a long transcode, have no new writes. If the query ordered by `updated_at` alone, 100 of them would fill every batch, and a job whose run really ended would never be reached. Ordering by `greatest(updated_at, reconciled_at)` rotates them to the back instead. A partial index on that expression, for open statuses only, serves the query, and the notify trigger ignores a change to `reconciled_at` alone, so a check never makes pages refetch.
 
 Why this works: the workflow **fails its run with the job's own error message** (`failJob` throws `ApplicationFailure` with `"<step>: <message>"`). So the reconciler can recover the exact message from Temporal even if the database write never landed.
 
@@ -367,4 +369,4 @@ The Schedule ID includes the task queue for the same reason the transcode queue 
 - **Workflow tests** run on Temporal's time-skipping test server with mocked activities. Retry backoff that would take minutes runs instantly (_walking-skeleton D14_).
 - **A trap at the review gate:** awaiting a result on the time-skipping client lets the server jump time forward whenever the run is idle. A run waiting at the gate has no timer, so the server jumps to the run's timeout, and the next Update finds no run. Tests that reach the gate await the result on a plain client instead.
 - **Pure functions** (`planOutputs`, `reviewRefusal`) are tested without any server.
-- **Activities** that depend on SQL run against PGlite. The transcoder and prober run the real ffmpeg and ffprobe against tiny committed fixtures served over a local HTTP server, the way signed S3 URLs are served in production.
+- **Activities** that depend on SQL run against PGlite. The transcoder and prober run the real ffmpeg and ffprobe against tiny committed fixtures: over a local HTTP server for the prober and the thumbnail, the way signed S3 URLs are served in production, and as local files for transcodes, as the downloaded copy is.

@@ -3,6 +3,7 @@ import { expect, test } from '../fixtures/auth.fixture.js';
 import {
   FINAL_STATUS_TIMEOUT_MS,
   listJobs,
+  listJobsPage,
   readFixture,
   uploadFixture,
 } from '../fixtures/uploads.js';
@@ -143,5 +144,32 @@ test.describe('Jobs page', () => {
     await expect(links).toHaveCount(1);
     await expect(links).toHaveAttribute('href', `/jobs/${jobId}`);
     await expect(table.locator('input, select, textarea')).toHaveCount(0);
+  });
+});
+
+test.describe('GET /jobs paging', () => {
+  test('pages through every job, one at a time, ending with a null cursor', async ({
+    request,
+  }) => {
+    // Jobs are created as upload events arrive, in either order.
+    const ids = [
+      await uploadFixture(request, 'clip.mp4', 'video/mp4'),
+      await uploadFixture(request, 'tone.m4a', 'audio/mp4'),
+    ];
+    await expect.poll(async () => (await listJobs(request)).length).toBe(2);
+
+    const first = await listJobsPage(request, { limit: 1 });
+    expect(first.jobs).toHaveLength(1);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await listJobsPage(request, {
+      limit: 1,
+      cursor: first.nextCursor!,
+    });
+    expect(second.jobs).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+
+    const paged = [...first.jobs, ...second.jobs];
+    expect(paged.map((j) => j.id).sort()).toEqual(ids.sort());
+    expect(paged[0]!.createdAt >= paged[1]!.createdAt).toBe(true);
   });
 });

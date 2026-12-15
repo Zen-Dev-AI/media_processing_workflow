@@ -142,8 +142,9 @@ A media pipeline runs complex parsers (ffmpeg, ffprobe) on files from users. His
 
 - **Storage enforces the upload policy:** only `audio/*` or `video/*`, at most the declared size, one fixed key, for 15 minutes ([Upload and ingestion](04-upload-and-ingestion.md#step-1-post-uploads-signs-a-narrow-permission)). The content type is only a claim, so probing decides what the file really is.
 - **No shell.** ffprobe runs with `execFile` and ffmpeg with `spawn`, both with an argument array and never through a shell, so a URL or filename can never be interpreted as a command.
-- **A protocol whitelist.** ffprobe runs with `-protocol_whitelist http,https,tcp,tls`. A crafted file (for example a playlist pointing at `file:///etc/passwd`) cannot make it open local files or other protocols.
-- **Read through signed URLs, with no download.** ffprobe reads headers with HTTP range requests. ffmpeg streams from the URL. Each attempt writes only into its own temp folder, deleted afterwards.
+- **A protocol whitelist.** ffprobe and the thumbnail read a signed URL with `-protocol_whitelist http,https,tcp,tls`; transcodes read a local copy with `file` only. A crafted file (for example a playlist pointing at `file:///etc/passwd`) cannot make them open local files or other protocols.
+- **A pinned demuxer.** ffmpeg reads the source with `-f` set to the format ffprobe found, so a file that probed as MP4 is never parsed as a playlist or concat list that names other files (_harden-for-growth D3_).
+- **Short reads through signed URLs; transcodes download.** ffprobe reads headers with HTTP range requests and the thumbnail seeks once, both well within the URL's 5 minutes. Transcodes can run for an hour, longer than a URL signed with the worker's temporary credentials is sure to work, so they download the source into the attempt's temp folder first. Each attempt writes only into its own temp folder, deleted afterwards.
 - **Bounded resources.** Timeouts on every activity, a 60-second probe timeout with a 10 MiB output cap, and `TRANSCODE_CONCURRENCY` limits CPU per worker.
 - **Filenames never touch keys or paths.** They travel as URL-encoded object metadata, so path traversal through a filename is impossible.
 - **Errors are sanitized.** Job and step messages are one line, at most 500 characters, and never include stderr or stack traces.

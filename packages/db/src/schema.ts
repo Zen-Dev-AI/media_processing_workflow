@@ -5,6 +5,7 @@ import type {
   StepName,
   StepStatus,
 } from '@repo/contracts';
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -110,8 +111,23 @@ export const jobs = pgTable(
     reviewedBy: uuid('reviewed_by').references(() => users.id, {
       onDelete: 'set null',
     }),
+    /**
+     * When the reconciler last found this open job's run still going
+     * (harden-for-growth D1). Changing only this column notifies no one.
+     */
+    reconciledAt: timestamp('reconciled_at', { withTimezone: true }),
   },
-  (table) => [index('jobs_created_at_idx').on(table.createdAt.desc())],
+  (table) => [
+    // The jobs list pages newest first by (created_at, id), read backward
+    // (harden-for-growth D2).
+    index('jobs_created_at_id_idx').on(table.createdAt, table.id),
+    // The reconciler's queue: open jobs by when they were last seen alive
+    // (harden-for-growth D1). The predicate is a literal so a query with the
+    // same literal can use this partial index.
+    index('jobs_reconcile_due_idx')
+      .on(sql`greatest(updated_at, reconciled_at)`)
+      .where(sql`status in ('queued', 'running', 'awaiting_review')`),
+  ],
 );
 
 export type JobRecord = typeof jobs.$inferSelect;

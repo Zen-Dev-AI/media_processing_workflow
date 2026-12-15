@@ -10,8 +10,21 @@ export interface MediaStorage {
    * @throws SourceMissingError when neither the upload nor the source exists.
    */
   promoteSource(jobId: string): Promise<void>;
-  /** A short-lived signed GET URL for a job's source file. */
+  /**
+   * A short-lived signed GET URL for a job's source file, for runs that
+   * finish well within its lifetime (probe, thumbnail).
+   */
   createReadUrl(jobId: string): Promise<string>;
+  /**
+   * Downloads a job's source file to `path`, for transcodes that may run
+   * longer than a signed URL lives (harden-for-growth D3). `onData` is
+   * called as bytes arrive, so the caller can heartbeat.
+   */
+  downloadSource(
+    jobId: string,
+    path: string,
+    options?: DownloadOptions,
+  ): Promise<void>;
   /**
    * Stores a local file as a job output (multipart for large files).
    * `key` must be under `jobs/<id>/outputs/`.
@@ -25,6 +38,13 @@ export interface MediaStorage {
    * segment.
    */
   putHlsRendition(jobId: string, rendition: string, dir: string): Promise<void>;
+}
+
+export interface DownloadOptions {
+  /** Stops the download, e.g. when Temporal cancels the activity. */
+  signal?: AbortSignal;
+  /** Called with each chunk's size as it arrives. */
+  onData?: (bytes: number) => void;
 }
 
 export const HLS_PLAYLIST_CONTENT_TYPE = 'application/vnd.apple.mpegurl';

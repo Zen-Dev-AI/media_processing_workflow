@@ -76,6 +76,23 @@ describe('ReconcileActivities (time-skipping Temporal, real SQL on PGlite)', () 
     });
   }
 
+  /**
+   * True when the only change since `before` is the reconcile check time,
+   * now set (harden-for-growth D1).
+   */
+  async function checkedOnly(
+    jobId: string,
+    before: Awaited<ReturnType<typeof snapshot>>,
+  ): Promise<boolean> {
+    const after = await snapshot(jobId);
+    expect(before.job.reconciledAt).toBeNull();
+    expect(after.job.reconciledAt).toBeInstanceOf(Date);
+    expect({ ...after, job: { ...after.job, reconciledAt: null } }).toEqual(
+      before,
+    );
+    return true;
+  }
+
   async function snapshot(jobId: string) {
     return {
       job: await getJob(testDb.db, jobId),
@@ -187,7 +204,7 @@ describe('ReconcileActivities (time-skipping Temporal, real SQL on PGlite)', () 
 
       expect(await activities.reconcileJob(jobId)).toBe('unchanged');
 
-      expect(await snapshot(jobId)).toEqual(before);
+      expect(await checkedOnly(jobId, before)).toBe(true);
       await handle.terminate();
     },
     60_000,
@@ -199,7 +216,7 @@ describe('ReconcileActivities (time-skipping Temporal, real SQL on PGlite)', () 
 
     expect(await activities.reconcileJob(jobId)).toBe('unchanged');
 
-    expect(await snapshot(jobId)).toEqual(before);
+    expect(await checkedOnly(jobId, before)).toBe(true);
   }, 60_000);
 
   it('never changes a job that is already final', async () => {
@@ -258,6 +275,45 @@ describe('ReconcileActivities (time-skipping Temporal, real SQL on PGlite)', () 
       expect(await activities.findUnfinishedJobs()).toHaveLength(
         RECONCILE_BATCH_SIZE,
       );
+    });
+
+    it('moves a job found still running to the back, so others are reached', async () => {
+      const waiting = await aged('awaiting_review', 30);
+      const stuck = await aged('running', 5);
+      expect(await activities.findUnfinishedJobs()).toEqual([waiting, stuck]);
+
+      const handle = await start('runsUntilStopped', waiting);
+      expect(await activities.reconcileJob(waiting)).toBe('unchanged');
+
+      // Checked just now: not due again until STALE_AFTER has passed.
+      expect(await activities.findUnfinishedJobs()).toEqual([stuck]);
+
+      await testDb.db
+        .update(jobs)
+        .set({
+          reconciledAt: sql`now() - make_interval(mins => 3)`,
+        })
+        .where(sql`${jobs.id} = ${waiting}`);
+      // Due again, but seen alive after `stuck` was last written.
+      expect(await activities.findUnfinishedJobs()).toEqual([stuck, waiting]);
+      await handle.terminate();
+    }, 60_000);
+
+    it('never fills a batch with jobs it keeps finding alive', async () => {
+      const waiting = await Promise.all(
+        Array.from({ length: RECONCILE_BATCH_SIZE }, () =>
+          aged('awaiting_review', 30),
+        ),
+      );
+      const stuck = await aged('running', 5);
+      expect(await activities.findUnfinishedJobs()).not.toContain(stuck);
+
+      await testDb.db
+        .update(jobs)
+        .set({ reconciledAt: sql`now()` })
+        .where(sql`${jobs.id} in ${waiting}`);
+
+      expect(await activities.findUnfinishedJobs()).toEqual([stuck]);
     });
   });
 });

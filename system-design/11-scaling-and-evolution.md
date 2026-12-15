@@ -60,7 +60,7 @@ Messages are handled one at a time in each API instance. The levers: handle each
 
 ### 6. Reads
 
-`GET /jobs` returns every job, newest first, with no pagination. That is a real limit at scale. The fixes are cursor pagination on `(created_at, id)` (today's index covers `created_at` only, so it needs a composite index), and per-tenant filtering once there are tenants. `GET /jobs/:id` is a primary-key lookup plus nine step rows, which stays cheap. Read replicas can serve the lists if the primary gets busy, with the caveat that a replica lags, so a page could refetch after an event and still see old data. Routing event-driven refetches to the primary avoids that.
+`GET /jobs` returns one page at a time, newest first: keyset pagination on `(created_at, id)` with a composite index, so a page costs the same however many jobs exist (_harden-for-growth D2_). The cursor is the last job of the previous page, and its timestamp is compared in SQL, so microsecond precision never passes through JavaScript. Offset paging was rejected: new jobs shift every page, and deep offsets scan the skipped rows. Next would come per-tenant filtering once there are tenants, and patching a changed job into the cached list instead of refetching the loaded pages. `GET /jobs/:id` is a primary-key lookup plus nine step rows, which stays cheap. Read replicas can serve the lists if the primary gets busy, with the caveat that a replica lags, so a page could refetch after an event and still see old data. Routing event-driven refetches to the primary avoids that.
 
 ### 7. Temporal
 
@@ -136,7 +136,6 @@ Collected from the design records, with the trigger that would make each one wor
 | ---------------------------------------- | --------------------------------------------------------------- |
 | No workflow versioning                   | Before the first deploy with long-running jobs in flight        |
 | In-memory rate limits                    | More than one API instance                                      |
-| No pagination on `GET /jobs`             | More than a few hundred jobs                                    |
 | No authorization or tenants              | A second user                                                   |
 | Start-timeout window without an outbox   | Starts time out in practice, so jobs fail that could have run   |
 | Presigned URLs instead of a CDN          | Viewers outnumber uploaders, or viewing sessions exceed an hour |
@@ -159,5 +158,6 @@ The OpenSpec archive records each step. It is worth reading in order, because ea
 7. **Improve live update efficiency.** Batching per instance and per-part invalidation, after the progress flood showed up.
 8. **Dev user.** Developer experience: a seeded account and a pre-filled sign-in form in development only.
 9. **Stop run for ended job.** A run whose job already ended (for example, failed by the API after its start attempts ran out) stops at once instead of processing.
+10. **Harden for growth.** Fixes from a full code review for what breaks as jobs pile up: the reconciler rotates through jobs that wait instead of rechecking the same 100, `GET /jobs` pages, and transcodes download the source instead of outliving a signed URL.
 
 Ship a thin working slice, then measure and fix what actually hurts. That is the most transferable lesson in this repository.

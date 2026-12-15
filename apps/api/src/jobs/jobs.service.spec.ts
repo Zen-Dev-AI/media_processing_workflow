@@ -48,7 +48,7 @@ describe('JobsService', () => {
 
   describe('list', () => {
     it('returns an empty list when there are no jobs', async () => {
-      expect(await service.list()).toEqual({ jobs: [] });
+      expect(await service.list()).toEqual({ jobs: [], nextCursor: null });
     });
 
     it('lists jobs newest first with ISO timestamps', async () => {
@@ -79,6 +79,54 @@ describe('JobsService', () => {
         startedAt: null,
         completedAt: null,
       });
+    });
+
+    it('pages newest first with a cursor, ending with a null cursor', async () => {
+      // Five jobs created in the same microsecond: the id breaks the tie.
+      const createdAt = new Date('2026-01-01T00:00:00.000Z');
+      const ids: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        ids.push((await insertJob(testDb.db, { createdAt })).id);
+      }
+      const newest = await insertJob(testDb.db, {
+        createdAt: new Date('2026-01-02T00:00:00.000Z'),
+      });
+      const expected = [newest.id, ...ids.sort().reverse()];
+
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await service.list({ limit: 2, cursor });
+        expect(JobListResponseSchema.parse(page)).toEqual(page);
+        seen.push(...page.jobs.map((j) => j.id));
+        cursor = page.nextCursor ?? undefined;
+        pages += 1;
+      } while (cursor);
+
+      expect(seen).toEqual(expected);
+      expect(pages).toBe(3);
+    });
+
+    it('keeps later pages stable when a newer job arrives between pages', async () => {
+      for (let day = 1; day <= 3; day++) {
+        await insertJob(testDb.db, {
+          createdAt: new Date(`2026-01-0${day}T00:00:00.000Z`),
+        });
+      }
+      const first = await service.list({ limit: 2 });
+      await insertJob(testDb.db, {
+        createdAt: new Date('2026-01-09T00:00:00.000Z'),
+      });
+
+      const second = await service.list({
+        limit: 2,
+        cursor: first.nextCursor ?? undefined,
+      });
+
+      expect(second.jobs).toHaveLength(1);
+      expect(second.jobs[0]?.createdAt).toBe('2026-01-01T00:00:00.000Z');
+      expect(second.nextCursor).toBeNull();
     });
 
     it('includes the source file but not its storage key', async () => {

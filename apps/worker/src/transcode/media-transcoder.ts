@@ -14,7 +14,10 @@ export interface TranscodeOptions {
 }
 
 export interface MediaTranscoder {
-  /** A JPEG of one frame, at most 640 wide. Video sources only. */
+  /**
+   * A JPEG of one frame, at most 640 wide, read from a signed URL of the
+   * source. Video sources only.
+   */
   thumbnail(
     sourceUrl: string,
     outFile: string,
@@ -23,20 +26,21 @@ export interface MediaTranscoder {
   ): Promise<void>;
   /**
    * A browser-playable MP4: H.264/AAC at most 720 high, or AAC only when
-   * the source has no video.
+   * the source has no video. Reads a local copy of the source.
    */
   preview(
-    sourceUrl: string,
+    sourceFile: string,
     outFile: string,
     metadata: MediaMetadata,
     options?: TranscodeOptions,
   ): Promise<void>;
   /**
    * One HLS rendition in `outDir`: `index.m3u8` (VOD) and MPEG-TS segments
-   * `segment_00000.ts`, ... Video sources only; never upscaled.
+   * `segment_00000.ts`, ... Video sources only; never upscaled. Reads a
+   * local copy of the source.
    */
   hlsRendition(
-    sourceUrl: string,
+    sourceFile: string,
     outDir: string,
     rendition: HlsRendition,
     metadata: MediaMetadata,

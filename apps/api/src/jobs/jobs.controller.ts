@@ -7,11 +7,13 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import type { CurrentUser as User } from '@repo/contracts/auth';
 import { ZodSerializerDto } from 'nestjs-zod';
 import {
   JobDetailResponseDto,
+  JobListQueryDto,
   JobListResponseDto,
   ReviewRequestDto,
 } from './dto/job.dto.js';
@@ -30,8 +32,8 @@ export class JobsController {
 
   @Get()
   @ZodSerializerDto(JobListResponseDto)
-  async list(): Promise<JobListResponseDto> {
-    return this.jobsService.list();
+  async list(@Query() query: JobListQueryDto): Promise<JobListResponseDto> {
+    return this.jobsService.list(query);
   }
 
   // No ParseUUIDPipe: a malformed id gets 404 like an unknown one (D8).

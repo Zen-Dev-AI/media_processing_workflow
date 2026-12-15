@@ -48,7 +48,7 @@ erDiagram
     uuid id PK "also the workflow ID"
     varchar status "JobStatus"
     text error_message "one safe line, max 500"
-    timestamptz created_at "indexed desc"
+    timestamptz created_at "indexed with id, for paging"
     timestamptz updated_at
     timestamptz started_at
     timestamptz completed_at
@@ -61,6 +61,7 @@ erDiagram
     text review_note
     timestamptz reviewed_at
     uuid reviewed_by FK "set null on delete"
+    timestamptz reconciled_at "last found alive by the reconciler"
   }
   job_steps {
     uuid job_id PK,FK "cascade delete"
@@ -93,7 +94,14 @@ export const jobs = pgTable(
     }).$type<ReviewDecision>(),
     // ...
   },
-  (table) => [index('jobs_created_at_idx').on(table.createdAt.desc())],
+  (table) => [
+    // GET /jobs pages newest first by (created_at, id), read backward.
+    index('jobs_created_at_id_idx').on(table.createdAt, table.id),
+    // The reconciler's queue: open jobs by when they were last seen alive.
+    index('jobs_reconcile_due_idx')
+      .on(sql`greatest(updated_at, reconciled_at)`)
+      .where(sql`status in ('queued', 'running', 'awaiting_review')`),
+  ],
 );
 ```
 

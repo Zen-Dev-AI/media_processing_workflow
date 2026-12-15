@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MediaMetadata } from '@repo/contracts/uploads';
@@ -93,6 +93,15 @@ function fakeStorage() {
   return {
     promoteSource: vi.fn(async () => {}),
     createReadUrl: vi.fn(async () => READ_URL),
+    downloadSource: vi.fn(
+      async (
+        _job: string,
+        path: string,
+        _opts?: { onData?: (bytes: number) => void },
+      ) => {
+        await writeFile(path, 'source bytes');
+      },
+    ),
     putOutputFile: vi.fn(async () => {}),
     putOutputText: vi.fn(async () => {}),
     putHlsRendition: vi.fn(async (_job: string, _r: string, dir: string) => {
@@ -207,14 +216,76 @@ describe('OutputActivities', () => {
     expect((await step('preview')).progress).toBe(100);
   });
 
+  it('createPreview transcodes a downloaded copy of the source, not a URL', async () => {
+    const { activities, run, storage, transcoder } = setup();
+    let source = '';
+    transcoder.preview.mockImplementation(async (file, out) => {
+      source = await readFile(file, 'utf8');
+      await writeFile(out, 'mp4');
+    });
+
+    await run(() => activities.createPreview(JOB_ID, VIDEO_1080));
+
+    expect(storage.downloadSource).toHaveBeenCalledWith(
+      JOB_ID,
+      expect.stringMatching(/preview-1[\\/]source$/),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(transcoder.preview).toHaveBeenCalledWith(
+      expect.stringMatching(/preview-1[\\/]source$/),
+      expect.any(String),
+      VIDEO_1080,
+      expect.anything(),
+    );
+    expect(source).toBe('source bytes');
+    expect(storage.createReadUrl).not.toHaveBeenCalled();
+    expect(await workDirs()).toEqual([]);
+  });
+
+  it('heartbeats while the source downloads, at most once a second', async () => {
+    const { activities, run, storage, heartbeats } = setup();
+    let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    storage.downloadSource.mockImplementation(async (_job, path, opts) => {
+      for (const t of [10_000, 10_400, 11_000, 11_500]) {
+        now = t;
+        opts?.onData?.(1024);
+      }
+      await writeFile(path, 'source bytes');
+    });
+
+    await run(() => activities.createPreview(JOB_ID, VIDEO_1080));
+
+    // Two download heartbeats (0 s and 1 s), then the transcode's.
+    expect(heartbeats).toEqual([undefined, undefined, 10, 100]);
+  });
+
+  it('fails the attempt with the short transcode message when the download fails', async () => {
+    const { activities, run, storage, transcoder } = setup();
+    storage.downloadSource.mockRejectedValue(
+      new Error('NoSuchKey: media/jobs/x/source'),
+    );
+
+    await expect(
+      run(() => activities.createPreview(JOB_ID, VIDEO_1080)),
+    ).rejects.toThrow(TRANSCODE_FAILED_MESSAGE);
+
+    expect(transcoder.preview).not.toHaveBeenCalled();
+    expect(await step('preview')).toMatchObject({
+      status: 'running',
+      errorMessage: TRANSCODE_FAILED_MESSAGE,
+    });
+    expect(await workDirs()).toEqual([]);
+  });
+
   it('createHlsRendition stores the rendition folder and records progress', async () => {
     const { activities, run, storage, transcoder } = setup();
 
     await run(() => activities.createHlsRendition(JOB_ID, '720p', VIDEO_1080));
 
     expect(transcoder.hlsRendition).toHaveBeenCalledWith(
-      READ_URL,
-      expect.stringMatching(/hls_720p-1$/),
+      expect.stringMatching(/hls_720p-1[\\/]source$/),
+      expect.stringMatching(/hls_720p-1[\\/]hls$/),
       expect.objectContaining({ name: '720p', height: 720 }),
       VIDEO_1080,
       expect.anything(),
@@ -222,7 +293,7 @@ describe('OutputActivities', () => {
     expect(storage.putHlsRendition).toHaveBeenCalledWith(
       JOB_ID,
       '720p',
-      expect.stringMatching(/hls_720p-1$/),
+      expect.stringMatching(/hls_720p-1[\\/]hls$/),
     );
     expect(await step('hls_720p')).toMatchObject({
       status: 'succeeded',
