@@ -203,7 +203,7 @@ The `temporal` service runs `temporal server start-dev` from the official `tempo
 
 ### AWS Dev Stage (S3 and SQS)
 
-Uploads and upload events use real S3 and SQS in your AWS account, defined in CDK under `infra/` (see `docs/architecture.md`). There are two stages, each a CloudFormation stack with its own buckets, queues and app roles:
+Uploads and upload events use real S3 and SQS in your AWS account, defined in CDK under `infra/` (see [Architecture](architecture.md)). There are two stages, each a CloudFormation stack with its own buckets, queues and app roles:
 
 | Stage | Stack                | Used by                                | Web origin allowed by CORS |
 | ----- | -------------------- | -------------------------------------- | -------------------------- |
@@ -447,7 +447,7 @@ pnpm --filter @repo/web start
 
 ## 5. Running Playwright E2E Tests Locally
 
-The suite runs against the `e2e` AWS stage, so deploy it once (`pnpm infra:deploy e2e`) and sign in before running it. Full steps, and how the suite isolates itself from dev, are in [`docs/testing.md`](testing.md#running-e2e-tests-locally).
+The suite runs against the `e2e` AWS stage, so deploy it once (`pnpm infra:deploy e2e`) and sign in before running it. Full steps, and how the suite isolates itself from dev, are in [`dev/testing.md`](testing.md#running-e2e-tests-locally).
 
 ```bash
 pnpm build

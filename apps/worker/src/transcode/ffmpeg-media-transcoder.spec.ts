@@ -19,7 +19,7 @@ import {
 } from './media-transcoder.js';
 
 // These tests run the real ffmpeg and check its output with ffprobe (FFmpeg
-// must be installed; see docs/running-locally.md). Sources are served over
+// must be installed; see dev/running-locally.md). Sources are served over
 // HTTP, as signed S3 URLs are in production.
 const FFMPEG_PATH = process.env.FFMPEG_PATH ?? 'ffmpeg';
 const FFPROBE_PATH = process.env.FFPROBE_PATH ?? 'ffprobe';

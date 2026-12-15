@@ -1,0 +1,367 @@
+# 5. Workflow orchestration
+
+The processing pipeline is a long-running, parallel, partially failing process that ends by waiting for a person. This doc explains how Temporal runs it: durable execution, the determinism rule, the step graph in code, retries and timeouts, heartbeats, backpressure with task queues, the review gate and reconciliation.
+
+## Durable execution in one paragraph
+
+A Temporal workflow is ordinary async code whose progress is recorded as an **event history** on the Temporal server. When a workflow calls an activity (a function with side effects), Temporal records "activity scheduled", runs it on some worker, and records "activity completed" with its result. If the worker process dies, another worker picks up the workflow and **replays** its code from the start. Each `await` on an activity that already completed returns the recorded result instead of running again. The code then continues from where it stopped. Timers, retries and waits are server-side, so a workflow can sleep for a week without holding a thread.
+
+So you write `await promote(); await probe(); await transcodeAll(); await waitForReview();` and get crash recovery, retries and persistence without writing a state machine.
+
+```mermaid
+sequenceDiagram
+  participant T as Temporal server
+  participant W1 as Worker A
+  participant W2 as Worker B
+  T->>W1: workflow task (start)
+  W1->>T: schedule markRunning
+  T->>W1: run markRunning
+  W1->>T: completed
+  W1->>T: schedule promoteSource
+  Note over W1: Worker A crashes
+  T-->>T: activity times out, retry scheduled
+  T->>W2: workflow task (replay history)
+  Note over W2: markRunning result read from history,<br/>not executed again
+  T->>W2: run promoteSource (attempt 2)
+  W2->>T: completed
+```
+
+## Determinism: the one hard rule
+
+Replay only works if the workflow code makes the **same decisions in the same order** every time it runs. From `dev/architecture.md` and the top of `process-job.workflow.ts`:
+
+- **No I/O in workflow code:** no database, HTTP, files or logging libraries. Side effects go in activities, called through `proxyActivities<...>()`.
+- **No `Date.now()`, `new Date()`, `Math.random()` or Node timers.** Temporal provides deterministic versions (`sleep`, `uuid4`, workflow time). Timestamps come from the database (`now()`) inside activities.
+- **Minimal imports.** Workflows import only `@temporalio/workflow`, type-only imports, and the Zod-free contract modules (`steps.ts`, `processing.ts`). Zod, Nest and `@repo/db` would bloat or break the workflow bundle, which runs in an isolated sandbox.
+- **Changing a workflow while runs are in flight can break replay.** This project does not use workflow versioning yet: running jobs are finished or terminated before a changed workflow is deployed. Versioning (`patched()`, or worker build IDs) is a deployment-stage concern ([Scaling](11-scaling-and-evolution.md#known-limits-and-technical-debt)).
+- **A new activity result can be made replay-safe without versioning.** When `markRunning` changed from returning nothing to returning the job's status, the workflow started to branch on it. An old run's history holds an empty result, which decodes as `undefined`, so the check stops only on an explicit status that is not `running` and treats `undefined` as "carry on as before". Old runs replay the same commands, and no `patched()` marker is needed (_stop-run-for-ended-job D3_). The trick works whenever the new value can be designed so that its old absence means the old behavior.
+
+The folder layout makes the boundary visible: `apps/worker/src/workflows/` holds deterministic code, and `apps/worker/src/activities/` holds Nest providers with DI and I/O. The workflow imports activity _interfaces_ only, as types:
+
+```ts
+import type {
+  JobStatusActivitiesApi,
+  MediaActivitiesApi,
+  OutputActivitiesApi,
+} from '../activities/activities.js';
+```
+
+The worker bundles the compiled `dist/workflows/index.js` at startup. The first spike proved that Temporal's bundler accepts ESM output from TypeScript 7 (_walking-skeleton D7_).
+
+## The workflow, annotated
+
+`processJob` in `apps/worker/src/workflows/process-job.workflow.ts`, simplified:
+
+```ts
+export async function processJob({
+  jobId,
+}: ProcessJobInput): Promise<ProcessJobResult> {
+  let awaitingReview = false; // the gate accepts a decision
+  let awaitingReviewRecorded = false; // Postgres says awaiting_review
+  let decision: SubmitReviewInput | undefined;
+  let result: ProcessJobResult | undefined;
+
+  setHandler(
+    submitReview,
+    async (review) => {
+      /* see "The review gate" */
+    },
+    {
+      validator: (review) => {
+        const refusal = reviewRefusal(
+          { awaitingReview, decided: decision !== undefined },
+          review,
+        );
+        if (refusal) throw refusal;
+      },
+    },
+  );
+
+  try {
+    const status = await markRunning(jobId); // queued -> running, 9 pending steps
+    if (status !== undefined && status !== 'running')
+      // the job already ended (a start that timed out but succeeded): do nothing
+      throw ApplicationFailure.create({ type: JOB_NOT_RUNNABLE, nonRetryable: true, ... });
+    const metadata = await runSourceSteps(jobId); // promote, then probe
+    await runOutputSteps(jobId, metadata); // outputs side by side
+    awaitingReview = true;
+    await markAwaitingReview(jobId);
+    awaitingReviewRecorded = true;
+    await condition(() => result !== undefined); // no deadline: sleeps in Temporal
+    return result!;
+  } catch (err) {
+    if (err instanceof ApplicationFailure && [STEP_FAILED, JOB_NOT_RUNNABLE].includes(err.type))
+      throw err; // already recorded, or nothing to record
+    await markFailed(jobId, failureMessage(err)); // anything unexpected still ends the job
+    throw err;
+  }
+}
+```
+
+### Fan-out and join with `Promise.allSettled`
+
+The output steps run side by side. The key choice is `allSettled`, not `all`:
+
+```ts
+await Promise.allSettled([
+  run('thumbnail', () => createThumbnail(jobId, metadata)),
+  run('preview', () => createPreview(jobId, metadata)),
+  hls(), // the renditions in parallel, then the playlist from those that succeeded
+]);
+
+const failed = STEP_NAMES.find((step) => failures.has(step));
+if (failed) {
+  await markStepsSkipped(jobId, ['qc_review']);
+  await failJob(jobId, failed, failures.get(failed)!); // "<step>: <message>"
+}
+```
+
+- `Promise.all` rejects on the first failure and leaves the other activities running with nobody awaiting them. The requirement is that a failed preview must not stop the HLS stream, so every branch is awaited to its end (_pipeline D4_).
+- Each branch records its own failure **immediately** (`markStepFailed`), so the UI shows a failed step while the others are still running.
+- The job's error is the **first failure in step order**, not the first in time. That makes the message deterministic and stable across replays and retries.
+- `hls()` is a small sub-graph: renditions in parallel, then `hls_playlist` built from the renditions that succeeded, or skipped when none did. The master playlist lists only what exists.
+
+### Deciding what to run: a pure function
+
+`planOutputs(metadata)` (`workflows/plan.ts`) decides which outputs a source needs. It is pure, so it is safe in workflow code and unit-tested without a Temporal server:
+
+```ts
+export function planOutputs(metadata: MediaMetadata): OutputPlan {
+  const video = metadata.video;
+  const needed = new Set<StepName>(['preview']);
+  if (video) {
+    needed.add('thumbnail');
+    for (const rendition of HLS_RENDITIONS) {
+      if (rendition.name === '360p' || rendition.height <= video.height) {
+        needed.add(rendition.step);
+      }
+    }
+    needed.add('hls_playlist');
+  }
+  const candidates: StepName[] = [...OUTPUT_STEPS, 'hls_playlist'];
+  return {
+    run: candidates.filter((step) => needed.has(step)),
+    skipped: candidates.filter((step) => !needed.has(step)),
+  };
+}
+```
+
+A good habit for any workflow: **push decisions into pure functions** (`planOutputs`, `reviewRefusal`). The workflow becomes a thin script of "call this, then that", and the logic is testable in milliseconds.
+
+## Retries and timeouts, per activity
+
+Each kind of activity gets a policy that matches its failure profile:
+
+| Activities                                     | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                               |
+| ---------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | --------------------------------------------------------------------------------------- |
+| Status writes (`markRunning`, `markFailed`, …) | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.         |
+| `promoteSource`, `probeMedia`                  | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable. |
+| `createThumbnail`                              | main      | 2 min          | —         | 3 attempts, 1 s                    | One frame; fast.                                                                        |
+| `createPreview`, `createHlsRendition`          | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.       |
+| `writeHlsPlaylist`                             | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                    |
+
+Two lessons are built into this table:
+
+- **Never use Temporal's default policy for work that can fail permanently.** The default retries forever, so a failing job would never reach `failed` (_walking-skeleton D8_). Only the status writes retry forever, because they are idempotent and their only failure mode is "the database is unavailable right now".
+- **Status writes used to give up after 5 minutes**, which was the main cause of stuck jobs: a run could end while its job still said `running`. Retrying until success removed that cause (_pipeline D10_).
+
+### Retryable and non-retryable errors
+
+Retrying cannot fix some errors: the upload is gone, the file is not media, or ffmpeg is not installed. Retrying those only wastes time and hides the real message. Adapters throw plain domain errors, and activities convert them into non-retryable failures:
+
+```ts
+// apps/worker/src/activities/media.activities.ts (shape)
+catch (err) {
+  if (err instanceof UnsupportedMediaError) {
+    throw ApplicationFailure.create({
+      type: 'UnsupportedMedia',
+      message: err.message,
+      nonRetryable: true,
+    });
+  }
+  throw err; // anything else: retryable
+}
+```
+
+A spike finding worth remembering: the SDK types a plain `Error` by its **class name** (`UnsupportedMediaError`), not by its `name` property, so listing `'UnsupportedMedia'` in the retry policy's `nonRetryableErrorTypes` silently did not match. Creating the `ApplicationFailure` explicitly avoids the guesswork (_ingestion D8_).
+
+| Error                | Thrown by         | Retryable? | Job message                                                |
+| -------------------- | ----------------- | ---------- | ---------------------------------------------------------- |
+| `SourceMissing`      | `promoteSource`   | No         | `promote: Uploaded file is no longer available`            |
+| `UnsupportedMedia`   | `probeMedia`      | No         | `probe: Unsupported media: no audio or video stream found` |
+| `MediaToolsMissing`  | output activities | No         | `thumbnail: Media tools are not available on the worker`   |
+| ffmpeg non-zero exit | transcoder        | Yes (3)    | `preview: Transcoding failed`                              |
+| S3 or network error  | storage adapters  | Yes        | First line of the error, made safe                         |
+| Activity timeout     | Temporal          | Yes        | `Timed out`                                                |
+
+Error messages shown to users are a **single safe line**: first non-empty line only, whitespace collapsed, at most 500 characters (`toSafeErrorMessage`). ffmpeg's stderr goes to the worker log, never to the user. That sanitizing happens where the data is written (the activity), so no caller can store a stack trace (_walking-skeleton D9_).
+
+## Recording steps: who knows what
+
+A subtle design question: which code records each step's status? The answer follows from **who has the information** (_pipeline D3_):
+
+- **Only the activity sees each attempt.** Retries happen inside Temporal, invisible to workflow code. So the activity records `running` with the attempt number at the start of every attempt, and records each attempt's error message. It does this through `StepRecorder.run(jobId, step, options, work)`.
+- **Only the workflow knows an attempt was the last.** After a failed attempt, the activity cannot tell whether another one follows. So it leaves the step `running` with the error, and the workflow calls `markStepFailed` once the activity has failed for good.
+
+```ts
+// apps/worker/src/steps/step-recorder.ts (shape)
+await this.update(jobId, step, {
+  status: 'running',
+  attempt: options.attempt,
+  startedAt: sql`coalesce(${jobSteps.startedAt}, now())`, // keep the first start
+});
+try {
+  result = await work();
+} catch (err) {
+  await this.update(jobId, step, {
+    errorMessage: toSafeErrorMessage(err.message),
+  });
+  throw err; // still "running": Temporal decides whether it retries
+}
+await this.update(jobId, step, {
+  status: 'succeeded',
+  errorMessage: null,
+  completedAt: sql`now()`,
+});
+```
+
+Rejected alternatives: wrapping every step in `markStepRunning` and `markStepSucceeded` activities (three times the activities, and still blind to attempts), or a Temporal interceptor that records every activity (more magic, and it would have to dig the job ID and step name out of arguments).
+
+## Heartbeats: noticing a dead worker quickly
+
+A 1080p transcode can take many minutes, so its `startToCloseTimeout` is 60 minutes. Without anything else, a worker that crashes mid-transcode would be noticed only after an hour. Heartbeats fix that. The activity reports progress to Temporal at most once a second, and Temporal fails the attempt if no heartbeat arrives within the 60-second `heartbeatTimeout`:
+
+```ts
+// apps/worker/src/activities/output.activities.ts (progressReporter)
+report: (percent: number): void => {
+  const now = Date.now();
+  if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS /* 1 s */ || percent === 100) {
+    lastHeartbeat = now;
+    ctx.heartbeat(percent);
+  }
+  if (now - lastWrite >= PROGRESS_WRITE_INTERVAL_MS /* 2 s */ && percent < 100) {
+    lastWrite = now;
+    writes = writes.then(() => this.steps.recordProgress(jobId, step, percent)) /* … */;
+  }
+},
+```
+
+Progress comes from ffmpeg's `-progress pipe:1` output (`out_time_us` divided by the duration). Note the two separate rates: heartbeats every second (cheap, for liveness) and database writes every 2 seconds (more expensive, for the UI). A failed progress write is logged, never fatal, because progress is cosmetic.
+
+Each attempt works in its own temp folder, `media-worker/<jobId>/<step>-<attempt>`, removed in `finally`. A retry never sees a half-written file from a crashed attempt. Uploads to S3 put HLS segments before their playlist, so a playlist never points at missing segments.
+
+## Two task queues: backpressure by design
+
+Temporal workers **pull** tasks from named queues, and each worker caps how many activities it runs at once. This project uses that as its backpressure mechanism (_pipeline D6_):
+
+| Queue                        | Runs                                                                           | Concurrency per worker              |
+| ---------------------------- | ------------------------------------------------------------------------------ | ----------------------------------- |
+| `media-processing`           | workflow tasks, status writes, promote, probe, thumbnail, playlist, reconciler | SDK default                         |
+| `media-processing-transcode` | `createPreview`, `createHlsRendition`                                          | `TRANSCODE_CONCURRENCY` (default 2) |
+
+Why it matters:
+
+- **With one queue and the default concurrency**, ten simultaneous uploads would start forty ffmpeg processes on one machine and thrash it.
+- **With one queue and a low limit**, cheap status writes and probes would wait behind hour-long transcodes, and the UI would lag.
+- **With two queues**, slow CPU work is capped while fast work flows. Extra transcodes simply wait in the queue (their steps stay `pending`), and `scheduleToStart` is unbounded so they never time out waiting.
+
+The transcode queue's name is **derived**, not configured:
+
+```ts
+export function transcodeTaskQueue(mainTaskQueue: string): string {
+  return `${mainTaskQueue}-transcode`;
+}
+// in the workflow:
+proxyActivities({ taskQueue: transcodeTaskQueue(workflowInfo().taskQueue), ... })
+```
+
+Workflow code cannot read configuration (that would be I/O), so it derives the name from its own run's queue. The e2e suite runs on `media-processing-e2e` and automatically gets `media-processing-e2e-transcode`, which keeps test work and dev work apart on a shared Temporal server.
+
+Today one worker process polls both queues. Scaling out means more worker processes, or separate deployments per queue sized to their own load ([Scaling](11-scaling-and-evolution.md#1-transcode-cpu-first-and-by-far-the-biggest)).
+
+## The review gate
+
+When the outputs are ready, the job waits for a human with **no deadline**. In Temporal this costs nothing: the workflow is blocked in `condition(() => result !== undefined)`, and no worker holds it in memory.
+
+### Why a Workflow Update and not a Signal
+
+Temporal has two ways to send data into a running workflow:
+
+- A **Signal** is fire-and-forget. The caller learns only that Temporal accepted the message, not whether the workflow accepted the decision.
+- An **Update** is request/response. A **validator** runs first and can refuse the Update before anything is recorded in history. Then a **handler** runs and returns a value to the caller.
+
+A review must be refused while outputs are still being made, refused a second time, and refused without a note. The API must tell the user which of these happened. A Signal could not do that, and two quick clicks could both be "sent" (_pipeline D13_). Another rejected alternative was the API writing the decision to Postgres while the workflow polls for it: polling fills the history, and the database would be deciding workflow state behind Temporal's back.
+
+```ts
+setHandler(
+  submitReview,
+  async (review) => {
+    decision = review; // set before the first await
+    await condition(() => awaitingReviewRecorded); // see the ordering note below
+    await markReviewed(jobId, review); // guarded: only from awaiting_review
+    result = {
+      status: review.decision === 'approve' ? 'succeeded' : 'rejected',
+      note: review.note,
+    };
+    return result;
+  },
+  {
+    validator: (review) => {
+      const refusal = reviewRefusal(
+        { awaitingReview, decided: decision !== undefined },
+        review,
+      );
+      if (refusal) throw refusal; // NotAwaitingReview -> 409, NoteRequired -> 400
+    },
+  },
+);
+```
+
+How the API maps outcomes (`apps/api/src/jobs/job-reviewer.ts`, 10-second deadline):
+
+| Outcome                                                    | HTTP                                              |
+| ---------------------------------------------------------- | ------------------------------------------------- |
+| Recorded                                                   | `200` with the job, now `succeeded` or `rejected` |
+| Body invalid, or a rejection without a note                | `400`                                             |
+| Refused, or the run already completed (`WorkflowNotFound`) | `409 The job is not awaiting review`              |
+| Temporal unreachable or too slow                           | `503 Could not record the review, try again`      |
+
+### The ordering race, and why `decision` is set before the first `await`
+
+Two subtle races, both covered by tests:
+
+1. **The UI can see `awaiting_review` before the workflow does.** `markAwaitingReview` writes Postgres, and the browser can see the change and send a review before the workflow has processed that activity's completion. So the gate opens (`awaitingReview = true`) _before_ the write, and the handler waits for `awaitingReviewRecorded` before calling `markReviewed`, whose guard needs the `awaiting_review` status in Postgres.
+2. **Two Updates at once.** Handlers can interleave at `await` points. Setting `decision` synchronously, before the first `await`, means the second Update's validator already sees `decided: true` and refuses it.
+
+Note that `rejected` **completes** the run (it returns a result) while a failure **fails** it. A rejection is a decision, not an error, and the reconciler relies on that difference.
+
+## Reconciliation: the safety net
+
+Status writes retry until they succeed, so a database outage only delays them. What remains are runs that ended **from outside** the workflow code: terminated, reset or timed out by an operator in the Temporal UI. Their jobs would say `running` forever.
+
+A **Temporal Schedule**, `reconcile-jobs-<task queue>`, starts the `reconcileJobs` workflow every `RECONCILE_INTERVAL` (2 minutes) with overlap policy `SKIP`. The worker creates it at startup, or updates it if it exists, keeping its paused state. The workflow finds open jobs (`queued`, `running`, `awaiting_review`) untouched for 2 minutes, up to 100, and describes each one's run:
+
+| Run status                             | Job becomes                                           |
+| -------------------------------------- | ----------------------------------------------------- |
+| `RUNNING`, or no run                   | unchanged (a job waiting for review is never touched) |
+| `COMPLETED`                            | `succeeded` or `rejected`, from the run's result      |
+| `FAILED`                               | `failed`, with the run's failure message              |
+| `TERMINATED`, `TIMED_OUT`, `CANCELLED` | `failed`: "Processing ended unexpectedly"             |
+
+Its `running` steps then fail with the same message, and its `pending` steps are skipped, through the same guarded writes, so a reconcile racing a late status write cannot overwrite a final status.
+
+Why this works: the workflow **fails its run with the job's own error message** (`failJob` throws `ApplicationFailure` with `"<step>: <message>"`). So the reconciler can recover the exact message from Temporal even if the database write never landed.
+
+Alternatives rejected (_pipeline D10_):
+
+- **A cron job in the API (`@nestjs/schedule`).** Every API instance would run it. A Temporal Schedule runs once per interval however many workers exist, survives restarts, and shows up in the Temporal UI.
+- **A database timeout** ("fail jobs running longer than an hour"). A long transcode is not stuck. Only Temporal knows whether the run has ended.
+
+The Schedule ID includes the task queue for the same reason the transcode queue name does: the e2e worker shares the Temporal server with dev, and a shared ID would let one take over the other's Schedule.
+
+## Testing workflows
+
+- **Workflow tests** run on Temporal's time-skipping test server with mocked activities. Retry backoff that would take minutes runs instantly (_walking-skeleton D14_).
+- **A trap at the review gate:** awaiting a result on the time-skipping client lets the server jump time forward whenever the run is idle. A run waiting at the gate has no timer, so the server jumps to the run's timeout, and the next Update finds no run. Tests that reach the gate await the result on a plain client instead.
+- **Pure functions** (`planOutputs`, `reviewRefusal`) are tested without any server.
+- **Activities** that depend on SQL run against PGlite. The transcoder and prober run the real ffmpeg and ffprobe against tiny committed fixtures served over a local HTTP server, the way signed S3 URLs are served in production.
