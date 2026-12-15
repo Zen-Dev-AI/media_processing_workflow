@@ -192,7 +192,7 @@ A DLQ that nobody looks at is a data-loss bug with a delay, so the API exposes i
 
 Design points (_pipeline D11_):
 
-- **Looking without taking.** Receiving with a zero visibility timeout leaves the message visible, so listing changes nothing. One receive can return the same message several times, so the listing de-duplicates by message ID. Each look raises the receive count, which the page labels "times received (including views)".
+- **Looking without taking.** Receiving with a zero visibility timeout leaves the message visible, so listing changes nothing. One receive can return the same message several times, so the listing de-duplicates by message ID. Each look raises the receive count, which the page shows in its "Receives" column (the count includes these views).
 - **Use SQS's own redrive.** `StartMessageMoveTask` (available since 2023) moves messages at SQS's pace and reports progress. A hand-written loop (receive from the DLQ, send to the queue, delete) has its own duplicate and loss windows.
 - **Name both queues.** Without an explicit destination, SQS returns each message to the queue it came from, and fails with `CouldNotDetermineMessageSource` for messages put on the DLQ directly. The spike found this.
 - **Redrive is safe because the consumer is idempotent.** After an outage, redriving everything creates the missing jobs and changes nothing for jobs that already exist.

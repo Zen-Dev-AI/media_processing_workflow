@@ -32,7 +32,7 @@ flowchart TB
   web -->|signed POST / GET| s3i
   web -->|signed GET| s3m
   api --> pg
-  api -->|start workflow, Update, describe| tmp
+  api -->|start workflow, Update| tmp
   api -->|sign, HEAD| s3i
   api -->|sign GET, read playlists| s3m
   sqs -->|long poll| api

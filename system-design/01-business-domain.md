@@ -25,21 +25,21 @@ Today these are all one person. There are no roles yet, and every signed-in user
 
 Using the same words in code, UI, specs and conversation removes a whole class of bugs. These are the terms the code uses:
 
-| Term                  | Meaning                                                                                                                           | In code                                    |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| **Upload**            | A file a user sends, before it becomes a job. It lands in the ingest bucket under `uploads/<jobId>` and expires after one day.    | `uploadKey()`, `CreateUploadRequestSchema` |
-| **Upload permission** | A signed form that lets the browser post exactly one file, of the declared type and at most the declared size, within 15 minutes. | `S3UploadStorage.createUploadPost`         |
-| **Upload event**      | S3's notice that an upload finished, delivered through SQS, at least once.                                                        | `IngestionService.handleMessage`           |
-| **Job**               | The unit of work: one source file, its processing and its review. Its ID is reserved at upload time and is also the workflow ID.  | `jobs` table, `JobSchema`                  |
-| **Source**            | The uploaded file once promoted to long-term storage (`jobs/<id>/source`).                                                        | `sourceKey()`                              |
-| **Step**              | One node of the fixed processing graph, recorded per job with its status, attempt, progress and error.                            | `job_steps`, `STEP_NAMES`                  |
-| **Output**            | A file a step produces under `jobs/<id>/outputs/`: thumbnail, preview, HLS renditions and the master playlist.                    | `outputsPrefix()`                          |
-| **Rendition**         | One HLS quality level (360p, 720p, 1080p) with a target height and bitrate.                                                       | `HLS_RENDITIONS`                           |
-| **Review (QC) gate**  | The point where processing waits, without a deadline, for a person's decision.                                                    | `submitReview` Workflow Update             |
-| **Set-aside event**   | An upload event that failed on every delivery and was moved to the dead-letter queue. Kept, not lost.                             | `SetAsideEventQueue`                       |
-| **Redrive**           | Moving set-aside events back to the upload event queue for another try.                                                           | `StartMessageMoveTask`                     |
-| **Reconcile**         | Bringing a job's status in line with a workflow run that ended from outside (terminated or timed out).                            | `reconcileJobs` workflow                   |
-| **Stage**             | One deployed copy of the AWS resources: `dev` for the local apps, `e2e` for the test suite.                                       | `MediaIngestionStack`                      |
+| Term                  | Meaning                                                                                                                                                   | In code                                    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| **Upload**            | A file a user sends, before it becomes a job. It lands in the ingest bucket under `uploads/<jobId>` and expires after one day.                            | `uploadKey()`, `CreateUploadRequestSchema` |
+| **Upload permission** | A signed form that lets the browser post exactly one file, of the declared type and at most the declared size, within 15 minutes.                         | `S3UploadStorage.createUploadPost`         |
+| **Upload event**      | S3's notice that an upload finished, delivered through SQS, at least once.                                                                                | `IngestionService.handleMessage`           |
+| **Job**               | The unit of work: one source file, its processing and its review. Its ID is reserved at upload time and is also the workflow ID.                          | `jobs` table, `JobSchema`                  |
+| **Source**            | The uploaded file once promoted to long-term storage (`jobs/<id>/source`).                                                                                | `sourceKey()`                              |
+| **Step**              | One node of the fixed processing graph, recorded per job with its status, attempt, progress and error.                                                    | `job_steps`, `STEP_NAMES`                  |
+| **Output**            | A file a step produces under `jobs/<id>/outputs/`: thumbnail, preview, HLS renditions and the master playlist.                                            | `outputsPrefix()`                          |
+| **Rendition**         | One HLS quality level (360p, 720p, 1080p) with a target height and bitrate.                                                                               | `HLS_RENDITIONS`                           |
+| **Review (QC) gate**  | The point where processing waits, without a deadline, for a person's decision.                                                                            | `submitReview` Workflow Update             |
+| **Set-aside event**   | An upload event that failed on every delivery and was moved to the dead-letter queue. Kept, not lost.                                                     | `SetAsideEventQueue`                       |
+| **Redrive**           | Moving set-aside events back to the upload event queue for another try.                                                                                   | `StartMessageMoveTask`                     |
+| **Reconcile**         | Bringing a job's status in line with a workflow run that ended without the workflow recording it (completed, failed, terminated, timed out or cancelled). | `reconcileJobs` workflow                   |
+| **Stage**             | One deployed copy of the AWS resources: `dev` for the local apps, `e2e` for the test suite.                                                               | `MediaIngestionStack`                      |
 
 ## The job state machine
 
@@ -49,12 +49,11 @@ A job's status is a small state machine with final states it never leaves. Getti
 stateDiagram-v2
   [*] --> queued: upload event handled<br/>(job row inserted)
   queued --> running: markRunning<br/>(workflow started)
-  queued --> failed: start failed after<br/>5 deliveries
+  queued --> failed: start failed after 5 deliveries,<br/>or a failure before markRunning
   running --> awaiting_review: every output that ran succeeded
   running --> failed: a step failed for good
   awaiting_review --> succeeded: approved
   awaiting_review --> rejected: rejected with a note
-  awaiting_review --> failed: run ended from outside<br/>(reconciler)
   succeeded --> [*]
   rejected --> [*]
   failed --> [*]
@@ -88,6 +87,7 @@ Design notes:
 - **`rejected` is not `failed`.** A rejection is a business decision about good outputs. A failure is a technical problem. They mean different things to an operator, so they are separate final states. In Temporal, a rejection _completes_ the run with `{ status: 'rejected' }` and a failure _fails_ it (see [Workflow orchestration](05-workflow-orchestration.md#the-review-gate)).
 - **`awaiting_review` is not final** and has no deadline. The run sleeps in Temporal and costs nothing while it waits.
 - **Final means final.** Every status write in the system checks the current status in its `WHERE` clause. A late retry can never move a job out of `succeeded`, `rejected` or `failed` ([Consistency and idempotency](06-consistency-and-idempotency.md)).
+- **The reconciler can close any open job.** When a run ended without its workflow recording the result, the reconciler copies the outcome to the job from `queued`, `running` or `awaiting_review`: a completed run becomes `succeeded` or `rejected`, and a failed, terminated, timed-out or cancelled run becomes `failed`. It is left out of the diagram to keep it readable ([Workflow orchestration](05-workflow-orchestration.md#reconciliation-the-safety-net)).
 - **There is no `cancelled` state.** No user action cancels a job yet. A run terminated by an operator in the Temporal UI ends as `failed` ("Processing ended unexpectedly") through the reconciler.
 
 ## The step graph and step state machine
@@ -115,10 +115,10 @@ Each step has its own lifecycle:
 ```mermaid
 stateDiagram-v2
   [*] --> pending: job starts running<br/>(9 rows inserted)
-  pending --> running: activity attempt starts
+  pending --> running: activity attempt starts<br/>(qc_review: outputs ready)
   running --> running: retry (attempt + 1,<br/>last error kept)
-  running --> succeeded
-  running --> failed: workflow gives up
+  running --> succeeded: done (qc_review: approved)
+  running --> failed: workflow gives up<br/>(qc_review: rejected, "Rejected: note")
   pending --> skipped: not needed for this source,<br/>or an upstream step failed
   succeeded --> [*]
   failed --> [*]
@@ -129,7 +129,7 @@ Business rules encoded in the graph (`apps/worker/src/workflows/plan.ts`):
 
 - **Audio-only sources** get only `preview` (AAC audio in an MP4 container). Thumbnail, HLS and the playlist are `skipped`.
 - **Never upscale.** A rendition taller than the source is `skipped`, except `hls_360p`, which always runs so every video has a stream.
-- **A failed output does not stop the others.** A broken preview still leaves a playable HLS stream, so the operator can see what worked. The job fails only after every output step has ended, with the first failure in step order as its message (for example `preview: Transcoding failed`).
+- **A failed output does not stop the others.** A broken preview still leaves a playable HLS stream, so the operator can see what worked. The job fails only after every output step has ended, with the first failure in step order as its message (for example `preview: Transcoding failed`, or `thumbnail: Could not create the thumbnail`).
 - **`skipped` keeps the graph stable.** The graph never changes shape per job. The UI always shows nine nodes, and `skipped` means "not needed here". The alternative, a dynamic graph, would make every job page look different and the code that draws it harder (_pipeline D1_).
 
 ## Functional requirements

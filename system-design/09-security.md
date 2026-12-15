@@ -141,7 +141,7 @@ Both buckets block all public access, require TLS (`enforceSSL`) and use S3-mana
 A media pipeline runs complex parsers (ffmpeg, ffprobe) on files from users. Historically, media parsers have been a rich source of vulnerabilities. Defenses here:
 
 - **Storage enforces the upload policy:** only `audio/*` or `video/*`, at most the declared size, one fixed key, for 15 minutes ([Upload and ingestion](04-upload-and-ingestion.md#step-1-post-uploads-signs-a-narrow-permission)). The content type is only a claim, so probing decides what the file really is.
-- **No shell.** ffprobe and ffmpeg are run with `execFile` and an argument array, never through a shell, so a URL or filename can never be interpreted as a command.
+- **No shell.** ffprobe runs with `execFile` and ffmpeg with `spawn`, both with an argument array and never through a shell, so a URL or filename can never be interpreted as a command.
 - **A protocol whitelist.** ffprobe runs with `-protocol_whitelist http,https,tcp,tls`. A crafted file (for example a playlist pointing at `file:///etc/passwd`) cannot make it open local files or other protocols.
 - **Read through signed URLs, with no download.** ffprobe reads headers with HTTP range requests. ffmpeg streams from the URL. Each attempt writes only into its own temp folder, deleted afterwards.
 - **Bounded resources.** Timeouts on every activity, a 60-second probe timeout with a 10 MiB output cap, and `TRANSCODE_CONCURRENCY` limits CPU per worker.

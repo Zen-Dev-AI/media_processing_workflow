@@ -144,7 +144,7 @@ Browsers without Media Source Extensions (older Safari on iOS) play HLS natively
 ## Tradeoffs accepted
 
 - **Links expire after an hour.** A page left open longer shows broken media until reloaded, and a long VOD played past an hour stops. Reloading signs new links. CloudFront signed cookies remove both problems.
-- **Every playlist request hits the API and Postgres.** That is a few KB and one indexed query per playlist, once per rendition switch, which is fine at this scale. With many viewers per job, a CDN with signed cookies would serve playlists from the edge.
+- **Every playlist request hits the API and Postgres.** That is a few KB and two indexed queries (the job, then its steps) per playlist, once per rendition switch, which is fine at this scale. With many viewers per job, a CDN with signed cookies would serve playlists from the edge.
 - **Thumbnails are not cacheable by URL.** Every `GET /jobs/:id` signs fresh URLs, so the browser sees new URLs each time. The page keeps the first link it saw for each object (`useStableUrl`), because handing a media element a new `src` restarts playback. At scale, a CDN with a stable path is the real fix.
 
 ## How it would look on the deployed stage

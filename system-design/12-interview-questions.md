@@ -118,14 +118,14 @@ Errors that retrying cannot fix: the source is missing, the file is not media, o
 <details>
 <summary><strong>Why is the review a Workflow Update and not a Signal?</strong></summary>
 
-A Signal is fire-and-forget: the API could not tell the user that the job was not awaiting review, or that the decision was stored, and double clicks would both be "sent". An Update has a validator that can refuse before anything is recorded, and a handler that returns a result. So the HTTP response is the workflow's own answer: 200, 409 or 400.
+A Signal is fire-and-forget: the API could not tell the user that the job was not awaiting review, or that the decision was stored, and double clicks would both be "sent". An Update has a validator that can refuse before anything is recorded, and a handler that returns a result. So the HTTP response is the workflow's own answer: 200, 409 or 400, plus 503 when the API's 10-second wait runs out (the decision may still be recorded).
 
 </details>
 
 <details>
 <summary><strong>How do you handle a workflow that was terminated by an operator?</strong></summary>
 
-The workflow code never runs again, so its job would stay `running`. A Temporal Schedule runs a reconciler every 2 minutes. It finds open jobs untouched for 2 minutes and describes each run. Terminated, timed-out and cancelled runs make the job `failed`, a failed run's own message is copied to the job, and completed runs take their result. All of it uses the same guarded writes.
+The workflow code never runs again, so its job would stay `running`. A Temporal Schedule runs a reconciler every 2 minutes. It finds open jobs untouched for 2 minutes and describes each run. Terminated, timed-out and cancelled runs make the job `failed`, a failed run's own message is copied to the job, and completed runs take their result. All of it uses guarded writes that only touch open jobs, so a final status is never overwritten.
 
 </details>
 
@@ -243,7 +243,7 @@ S3 checks the **signer's** permissions when a presigned request is used. Signing
 <details>
 <summary><strong>Users upload arbitrary files that you feed to ffmpeg. What are the risks and defenses?</strong></summary>
 
-Parser exploits, local file reads through crafted playlists, resource exhaustion and command injection. Defenses here: `execFile` without a shell, `-protocol_whitelist http,https,tcp,tls`, timeouts and concurrency caps, per-attempt temp folders, filenames kept out of keys and paths, and sanitized error messages. The next layer is sandboxing the transcoder: its own container, no network beyond S3, and a read-only root filesystem.
+Parser exploits, local file reads through crafted playlists, resource exhaustion and command injection. Defenses here: `execFile` and `spawn` without a shell, `-protocol_whitelist http,https,tcp,tls`, timeouts and concurrency caps, per-attempt temp folders, filenames kept out of keys and paths, and sanitized error messages. The next layer is sandboxing the transcoder: its own container, no network beyond S3, and a read-only root filesystem.
 
 </details>
 

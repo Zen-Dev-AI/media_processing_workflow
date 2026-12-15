@@ -185,14 +185,15 @@ catch (err) {
 
 A spike finding worth remembering: the SDK types a plain `Error` by its **class name** (`UnsupportedMediaError`), not by its `name` property, so listing `'UnsupportedMedia'` in the retry policy's `nonRetryableErrorTypes` silently did not match. Creating the `ApplicationFailure` explicitly avoids the guesswork (_ingestion D8_).
 
-| Error                | Thrown by         | Retryable? | Job message                                                |
-| -------------------- | ----------------- | ---------- | ---------------------------------------------------------- |
-| `SourceMissing`      | `promoteSource`   | No         | `promote: Uploaded file is no longer available`            |
-| `UnsupportedMedia`   | `probeMedia`      | No         | `probe: Unsupported media: no audio or video stream found` |
-| `MediaToolsMissing`  | output activities | No         | `thumbnail: Media tools are not available on the worker`   |
-| ffmpeg non-zero exit | transcoder        | Yes (3)    | `preview: Transcoding failed`                              |
-| S3 or network error  | storage adapters  | Yes        | First line of the error, made safe                         |
-| Activity timeout     | Temporal          | Yes        | `Timed out`                                                |
+| Error                                   | Thrown by         | Retryable? | Job message                                                                 |
+| --------------------------------------- | ----------------- | ---------- | --------------------------------------------------------------------------- |
+| `SourceMissing`                         | `promoteSource`   | No         | `promote: Uploaded file is no longer available`                             |
+| `UnsupportedMedia`                      | `probeMedia`      | No         | `probe: Unsupported media: no audio or video stream found`                  |
+| `MediaToolsMissing`                     | output activities | No         | `thumbnail: Media tools are not available on the worker`                    |
+| ffmpeg non-zero exit                    | transcoder        | Yes (3)    | `preview: Transcoding failed` (`thumbnail: Could not create the thumbnail`) |
+| S3 or network error in promote or probe | storage adapters  | Yes        | First line of the error, made safe                                          |
+| Storing an output fails                 | output activities | Yes        | `<step>: Could not store the output`                                        |
+| Activity timeout                        | Temporal          | Yes        | `Timed out`                                                                 |
 
 Error messages shown to users are a **single safe line**: first non-empty line only, whitespace collapsed, at most 500 characters (`toSafeErrorMessage`). ffmpeg's stderr goes to the worker log, never to the user. That sanitizing happens where the data is written (the activity), so no caller can store a stack trace (_walking-skeleton D9_).
 
@@ -324,7 +325,9 @@ How the API maps outcomes (`apps/api/src/jobs/job-reviewer.ts`, 10-second deadli
 | Recorded                                                   | `200` with the job, now `succeeded` or `rejected` |
 | Body invalid, or a rejection without a note                | `400`                                             |
 | Refused, or the run already completed (`WorkflowNotFound`) | `409 The job is not awaiting review`              |
-| Temporal unreachable or too slow                           | `503 Could not record the review, try again`      |
+| Temporal unreachable, or no answer within 10 s             | `503 Could not record the review, try again`      |
+
+The 10-second deadline bounds only how long the API waits. It does not cancel the Update. If Temporal is slow, or `markReviewed` is still retrying because Postgres is down, the handler may already have set `decision`: the API answers `503`, a retry gets `409`, and the job still ends `succeeded` or `rejected` once the write lands. A clearer answer for that case ("may already be recorded, refresh") is a known gap ([Failure modes](10-failure-modes.md#known-gaps-stated-honestly)).
 
 ### The ordering race, and why `decision` is set before the first `await`
 

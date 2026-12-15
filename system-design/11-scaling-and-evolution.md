@@ -60,7 +60,7 @@ Messages are handled one at a time in each API instance. The levers: handle each
 
 ### 6. Reads
 
-`GET /jobs` returns every job, newest first, with no pagination. That is a real limit at scale. The fixes are cursor pagination on `(created_at, id)` (the index exists), and per-tenant filtering once there are tenants. `GET /jobs/:id` is a primary-key lookup plus nine step rows, which stays cheap. Read replicas can serve the lists if the primary gets busy, with the caveat that a replica lags, so a page could refetch after an event and still see old data. Routing event-driven refetches to the primary avoids that.
+`GET /jobs` returns every job, newest first, with no pagination. That is a real limit at scale. The fixes are cursor pagination on `(created_at, id)` (today's index covers `created_at` only, so it needs a composite index), and per-tenant filtering once there are tenants. `GET /jobs/:id` is a primary-key lookup plus nine step rows, which stays cheap. Read replicas can serve the lists if the primary gets busy, with the caveat that a replica lags, so a page could refetch after an event and still see old data. Routing event-driven refetches to the primary avoids that.
 
 ### 7. Temporal
 
@@ -151,12 +151,13 @@ Collected from the design records, with the trigger that would make each one wor
 The OpenSpec archive records each step. It is worth reading in order, because each change fixed a problem the previous one exposed:
 
 1. **Jobs walking skeleton.** A dummy workflow end to end: API → Temporal → worker → Postgres → polling UI. It proved the toolchain (TypeScript 7, ESM, Temporal) before anything depended on it.
-2. **Authentication.** Every route signed-in by default, plus rotating refresh tokens.
-3. **Media upload ingestion.** Real uploads through signed POSTs, S3 events through SQS (on LocalStack at first), then promote and probe.
-4. **AWS dev environment.** LocalStack replaced with real, disposable CDK stages and least-privilege roles.
+2. **Media upload ingestion.** Real uploads through signed POSTs, S3 events through SQS (on LocalStack at first), then promote and probe.
+3. **AWS dev environment.** LocalStack replaced with real, disposable CDK stages and least-privilege roles.
+4. **Authentication.** Every route signed-in by default, plus rotating refresh tokens.
 5. **Processing pipeline.** The step graph, ffmpeg outputs, the transcode queue, HLS delivery, the review gate, the reconciler and set-aside events.
 6. **Live job updates.** SSE and `LISTEN/NOTIFY` replaced polling.
 7. **Improve live update efficiency.** Batching per instance and per-part invalidation, after the progress flood showed up.
 8. **Dev user.** Developer experience: a seeded account and a pre-filled sign-in form in development only.
+9. **Stop run for ended job.** A run whose job already ended (for example, failed by the API after its start attempts ran out) stops at once instead of processing.
 
 Ship a thin working slice, then measure and fix what actually hurts. That is the most transferable lesson in this repository.

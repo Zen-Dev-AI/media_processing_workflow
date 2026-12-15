@@ -16,7 +16,7 @@ Temporal already records everything a run did. So why keep status in Postgres to
 - **The UI needs relational queries.** "Newest jobs first", joins to users and reviews, and later filters and pagination. Temporal's visibility API supports a subset of this through search attributes, but it is built for operators, not product queries.
 - **Data outlives runs.** Temporal removes workflow history after a retention period. Job records, reviews and metadata must stay.
 - **Decoupling.** The API and web app never depend on Temporal's data model. Temporal could be down, replaced or migrated and the jobs pages would still work.
-- **One writer per fact.** The workflow decides _when_ status changes. Activities _write_ it. Nothing else changes status, apart from two narrow exceptions: the API marks a job `failed` when its run could not be started, and the reconciler repairs runs that ended from outside. Both use the same guards.
+- **One writer per fact.** The workflow decides _when_ status changes. Activities _write_ it. Nothing else changes status, apart from two narrow exceptions: the API marks a job `failed` when its run could not be started, and the reconciler repairs runs that ended from outside. Both are guarded: the API's write only moves `queued → failed`, and the reconciler's only touches open jobs, so neither can overwrite a final status.
 
 The cost is two systems that can drift apart: a run can end while its job still says `running`. The design closes that gap with guarded writes, retry-until-success status activities and a reconciler. [Consistency and idempotency](06-consistency-and-idempotency.md) covers this in depth.
 
@@ -147,7 +147,7 @@ So the API answers `GET /jobs/:id` without listing or HEAD-ing S3, and without a
 - The primary key is the token's **SHA-256**, never the token. A database leak does not leak usable sessions.
 - A **family** is one sign-in. Every refresh spends a token and issues its successor in the same family. If a spent token is presented again, it was stolen or replayed, and the whole family is revoked.
 - `family_expires_at` is the absolute limit (7 days from sign-in), however often the family rotates.
-- Spending and revoking are single conditional `UPDATE ... RETURNING` statements, so two concurrent refreshes with the same token cannot both win, even across API instances (_authentication D3_). See [Security](09-security.md#refresh-token-rotation-with-reuse-detection).
+- Spending is a single conditional `UPDATE ... RETURNING` statement (revoking a family is a plain `UPDATE` by `family_id`), so two concurrent refreshes with the same token cannot both win, even across API instances (_authentication D3_). See [Security](09-security.md#refresh-token-rotation-with-reuse-detection).
 
 ## Object storage layout
 

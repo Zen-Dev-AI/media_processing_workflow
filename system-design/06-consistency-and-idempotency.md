@@ -95,21 +95,21 @@ The guard **is** the state machine. Reading the `WHERE` clauses tells you every 
 
 The cheapest idempotency key is one the domain already gives you. This system uses three, and never invents one:
 
-| Operation                  | Natural key                                    | Mechanism                                                                                                     |
-| -------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Create a job from an event | Job ID, parsed from the object key             | `INSERT ... ON CONFLICT (id) DO NOTHING`                                                                      |
-| Start the job's run        | Workflow ID = job ID                           | `workflowIdConflictPolicy: 'FAIL'`, `workflowIdReusePolicy: 'REJECT_DUPLICATE'`; "already started" is success |
-| Create the step rows       | `(job_id, name)` primary key                   | `INSERT ... ON CONFLICT DO NOTHING`                                                                           |
-| Promote the source         | The keys `uploads/<id>` and `jobs/<id>/source` | Copy then delete. On retry, "upload missing but source present" means it already happened                     |
-| Write an output            | The derived output key                         | `PutObject` overwrites the same key with the same content                                                     |
-| Spend a refresh token      | The token hash                                 | One conditional `UPDATE ... RETURNING` that matches only an unspent, unrevoked token                          |
+| Operation                  | Natural key                                    | Mechanism                                                                                                                                  |
+| -------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Create a job from an event | Job ID, parsed from the object key             | `INSERT ... ON CONFLICT (id) DO NOTHING`                                                                                                   |
+| Start the job's run        | Workflow ID = job ID                           | `workflowIdConflictPolicy: 'FAIL'`, `workflowIdReusePolicy: 'REJECT_DUPLICATE'`; "already started" is success                              |
+| Create the step rows       | `(job_id, name)` primary key                   | `INSERT ... ON CONFLICT DO NOTHING`                                                                                                        |
+| Promote the source         | The keys `uploads/<id>` and `jobs/<id>/source` | Copy then delete. On retry, "upload missing but source present" means it already happened                                                  |
+| Write an output            | The derived output key                         | The upload overwrites the same key; a re-encode is not byte-identical but equivalent, and a retried HLS rendition can leave stray segments |
+| Spend a refresh token      | The token hash                                 | One conditional `UPDATE ... RETURNING` that matches only an unspent, unrevoked token                                                       |
 
 `promoteSource` deserves a closer look, because copy-then-delete is two operations:
 
 ```text
 attempt 1: copy uploads/<id> -> jobs/<id>/source   ok
            delete uploads/<id>                       crash before the result is reported
-attempt 2: HEAD uploads/<id>  -> missing
+attempt 2: copy uploads/<id>  -> NotFound
            HEAD jobs/<id>/source -> present         => already promoted, succeed
 ```
 
@@ -151,7 +151,7 @@ So job status is **eventually consistent** with the run, with a bound: a run end
 
 ### 4. The review: the API, Temporal and Postgres
 
-The decision passes through three systems. The API calls `executeUpdate` and waits. Temporal runs the validator. The handler writes Postgres through `markReviewed`. Only then does the workflow return the result to the API. The API's `200` therefore means "recorded in both". If Temporal is unreachable the API answers `503` and nothing changed anywhere, so the user simply tries again.
+The decision passes through three systems. The API calls `executeUpdate` and waits. Temporal runs the validator. The handler writes Postgres through `markReviewed`. Only then does the workflow return the result to the API. The API's `200` therefore means "recorded in both". If Temporal is unreachable the API answers `503` and nothing changed, so the user simply tries again. If Temporal is only slow, or Postgres is down, the Update may already be accepted when the 10-second wait ends: the API still answers `503`, a retry gets `409`, and the job reaches its final status once `markReviewed` succeeds ([Workflow orchestration](05-workflow-orchestration.md#the-review-gate)).
 
 ## Races, and how each one is closed
 
@@ -160,7 +160,7 @@ The decision passes through three systems. The API calls `executeUpdate` and wai
 | Two deliveries of one upload event                   | Two jobs or two runs                                            | PK insert and workflow ID policy                                                                                                    |
 | A late retry of a step after the job failed          | Step flips to `succeeded` under a failed job                    | The `EXISTS open job` part of the step guard                                                                                        |
 | A step retry after it already succeeded              | Status bounces back to `running`                                | Final step statuses are excluded by the guard                                                                                       |
-| The reconciler and a late status write               | The reconciler overwrites a just-written final status           | The reconciler uses the same guards                                                                                                 |
+| The reconciler and a late status write               | The reconciler overwrites a just-written final status           | The reconciler's guard only touches open jobs (broader than one transition, but never a final status)                               |
 | A review arrives before `awaiting_review` is written | `markReviewed` guard does not match, so the decision is lost    | The gate opens first; the handler waits for `awaitingReviewRecorded`                                                                |
 | Two review clicks                                    | Two decisions                                                   | `decision` set before the first `await`, so the second Update's validator refuses it                                                |
 | Two tabs refresh with one token                      | Both succeed, and the token is spent twice                      | A single conditional `UPDATE`; the loser counts as reuse (see [Security](09-security.md))                                           |
