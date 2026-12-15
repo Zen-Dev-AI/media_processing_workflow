@@ -11,16 +11,16 @@ The order follows the vertical slice (contracts, db, api, web, e2e). There's no 
 
 ## 2. Web
 
-- [ ] 2.1 Declare `VITE_DEV_USER_EMAIL` and `VITE_DEV_USER_PASSWORD` on `ImportMetaEnv`. Add `apps/web/src/lib/dev-user.ts` with `devSignInDefaults()` guarded by `import.meta.env.DEV` (D5), and `dev-user.spec.ts`: it returns the values in development, empty strings when unset, and empty strings when `DEV` is false (stubbing `import.meta.env` with `vi.stubEnv`).
-- [ ] 2.2 Make `components/auth-form.tsx` use `devSignInDefaults()` for `defaultValues` in `sign-in` mode only. Sign-up stays empty.
-- [ ] 2.3 Add `apps/web/.env.development.local.example`, with both settings empty and a comment explaining they're development only. Check that `.env.development.local` is gitignored (`git check-ignore`).
-- [ ] 2.4 Check the production build: with the settings filled in, also copy them temporarily into `apps/web/.env`, run `pnpm --filter @repo/web build`, and confirm neither the email nor the password appears anywhere in the build output (`grep -r`). Remove the temporary copy afterwards.
+- [x] 2.1 Declare `VITE_DEV_USER_EMAIL` and `VITE_DEV_USER_PASSWORD` on `ImportMetaEnv`. Add `apps/web/src/lib/dev-user.ts` with `devSignInDefaults()` guarded by `import.meta.env.DEV` (D5), and `dev-user.spec.ts`: it returns the values in development, empty strings when unset, and empty strings when `DEV` is false (stubbing `import.meta.env` with `vi.stubEnv`).
+- [x] 2.2 Make `components/auth-form.tsx` use `devSignInDefaults()` for `defaultValues` in `sign-in` mode only. Sign-up stays empty.
+- [x] 2.3 Add `apps/web/.env.development.local.example`, with both settings empty and a comment explaining they're development only. Check that `.env.development.local` is gitignored (`git check-ignore`).
+- [x] 2.4 Check the production build: with the settings filled in, also copy them temporarily into `apps/web/.env`, run `pnpm --filter @repo/web build`, and confirm neither the email nor the password appears anywhere in the build output (`grep -r`). Remove the temporary copy afterwards.
 
 ## 3. Local setup and docs
 
-- [ ] 3.1 Generate a 24-character password (D6) and write `admin@test.com` and the password to `apps/api/.env` (`DEV_USER_*`) and `apps/web/.env.development.local` (`VITE_DEV_USER_*`). Don't commit either file, and confirm with `git status` that neither shows up.
-- [ ] 3.2 Document it in `docs/running-locally.md`: a "Development user" part of the auth settings section covering both files, how to generate the password, that an existing account is never updated (to change the password, delete the row or reset the database), that production refuses the settings, and that the deploy change must set `NODE_ENV=production`. Add a troubleshooting row for the production env error and for `relation "users" does not exist` at startup (run `pnpm db:migrate`).
-- [ ] 3.3 Check it by hand: with an empty `app_db` (drop and re-create it, then `pnpm db:migrate`), start `pnpm dev`. The API log shows the development user created. Open `http://localhost:3000/sign-in` in the browser pane: the form is pre-filled, submitting it reaches the jobs page, and the sign-up page is empty. Restart the API: the log shows `already exists`.
+- [x] 3.1 Generate a 24-character password (D6) and write `admin@test.com` and the password to `apps/api/.env` (`DEV_USER_*`) and `apps/web/.env.development.local` (`VITE_DEV_USER_*`). Don't commit either file, and confirm with `git status` that neither shows up.
+- [x] 3.2 Document it in `docs/running-locally.md`: a "Development user" part of the auth settings section covering both files, how to generate the password, that an existing account is never updated (to change the password, delete the row or reset the database), that production refuses the settings, and that the deploy change must set `NODE_ENV=production`. Add a troubleshooting row for the production env error and for `relation "users" does not exist` at startup (run `pnpm db:migrate`).
+- [x] 3.3 Check it by hand: with an empty `app_db` (drop and re-create it, then `pnpm db:migrate`), start `pnpm dev`. The API log shows the development user created. Open `http://localhost:3000/sign-in` in the browser pane: the form is pre-filled, submitting it reaches the jobs page, and the sign-up page is empty. Restart the API: the log shows `already exists`.
 
 ## 4. End to end
 

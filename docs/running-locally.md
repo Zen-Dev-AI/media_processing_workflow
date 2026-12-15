@@ -40,6 +40,7 @@ Copy-Item .env.example .env
 Copy-Item packages/db/.env.example packages/db/.env
 Copy-Item apps/api/.env.example apps/api/.env
 Copy-Item apps/web/.env.example apps/web/.env
+Copy-Item apps/web/.env.development.local.example apps/web/.env.development.local
 Copy-Item apps/worker/.env.example apps/worker/.env
 ```
 
@@ -68,6 +69,28 @@ The other auth settings have working defaults:
 | `JOB_EVENTS_HEARTBEAT_MS` | `15000`     | Heartbeat interval on an open stream (1000 to 30000 ms).                                                     |
 
 `COOKIE_SECURE=false` is only for opening the web app over plain HTTP on a host other than `localhost` (another machine on your network, say): browsers drop `Secure` cookies there, so you would be signed out on every reload. With it off, the cookie is named `media-refresh` instead of `__Secure-media-refresh` (browsers refuse the `__Secure-` prefix without `Secure`). Leave it on otherwise.
+
+### Development user
+
+So you don't have to sign up after every database reset, the API can create a fixed account for you when it starts, and the web app can pre-fill the sign-in form with it. Both are off until you fill in the settings, and they only work in development.
+
+1. Generate a password (24 random characters):
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(18).toString('base64url'))"
+   ```
+
+2. In `apps/api/.env`, set `DEV_USER_EMAIL=admin@test.com` and `DEV_USER_PASSWORD=<the password>`. When `NODE_ENV=development`, the API creates that account on startup if it doesn't exist, and logs `Development user admin@test.com created` (or `already exists`). It never logs the password.
+3. In `apps/web/.env.development.local` (copied from its `.example`), set `VITE_DEV_USER_EMAIL` and `VITE_DEV_USER_PASSWORD` to the same values. In `pnpm dev`, the sign-in form then starts filled in, so you only click **Sign in**. Vite reads this file only in development, so a production build never contains the values. The sign-up form stays empty.
+
+Both files are gitignored. Keep the real password out of committed files, including the `.example` files.
+
+Things to know:
+
+- **An existing account is never changed.** Changing `DEV_USER_PASSWORD` doesn't update an account that already exists. To apply a new password, delete the user (`DELETE FROM users WHERE email = 'admin@test.com';` in psql) or [reset the database](#inspecting-or-resetting-the-database), then restart the API.
+- **It is an ordinary account.** It has no extra rights, and signing out and back in works as usual.
+- **Never in production.** With `NODE_ENV=production`, the API refuses to start if either `DEV_USER_*` setting is set. `NODE_ENV` defaults to `development`, so a deployment must set `NODE_ENV=production` explicitly and must not reuse a development `.env`.
+- **Not in the e2e suite.** The Playwright config blanks all four settings for the servers it starts, so tests begin with an empty form and no development user.
 
 > **Upgrading from the LocalStack setup?** Delete `LOCALSTACK_AUTH_TOKEN` and `LOCALSTACK_PORT` from the root `.env`, and `AWS_ENDPOINT_URL`, `S3_FORCE_PATH_STYLE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the app `.env` files. The apps ignore them (their env schemas no longer declare them), but anything that loads the files directly, such as `node --env-file=.env`, would hand those dummy credentials to the AWS SDK.
 
@@ -439,6 +462,11 @@ pnpm test:e2e
 
 | Symptom                                                                                                                                      | Cause & Fix                                                                                                                                                                                                                                                                                |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| API exits with `DEV_USER_EMAIL and DEV_USER_PASSWORD must not be set in production`                                                          | `NODE_ENV=production` with a development user configured. Empty both `DEV_USER_*` settings, or set `NODE_ENV=development` if this is a local run (see [Development user](#development-user)).                                                                                              |
+| API exits with `Set both DEV_USER_EMAIL and DEV_USER_PASSWORD, or neither`                                                                   | Only one of the two is filled in `apps/api/.env`. Fill in both, or empty both.                                                                                                                                                                                                             |
+| API exits at startup with `relation "users" does not exist`                                                                                  | The development user is configured but migrations haven't been applied. Run `pnpm db:migrate`, then restart the API.                                                                                                                                                                       |
+| Sign-in form is empty in `pnpm dev`                                                                                                          | `apps/web/.env.development.local` is missing or its `VITE_DEV_USER_*` values are empty. Fill them in and restart the web dev server (Vite reads env files only at startup).                                                                                                                |
+| Pre-filled sign-in answers `Email or password is wrong`                                                                                      | The web and API passwords differ, or the account was created earlier with another password (it is never updated). Make the two files match, then delete the user and restart the API (see [Development user](#development-user)).                                                          |
 | `ECONNREFUSED 127.0.0.1:5433`                                                                                                                | PostgreSQL container is not running. Run `docker compose up -d` and verify `docker compose ps`.                                                                                                                                                                                            |
 | `connect ECONNREFUSED` on port `7233`                                                                                                        | The Temporal container is not running or not healthy yet. Run `docker compose up -d --wait` and check `docker compose logs temporal`.                                                                                                                                                      |
 | `Token has expired`, `The SSO session associated with this profile has expired`, or `Could not load credentials from any providers`          | Your SSO session ended. Run `aws sso login` (with `--profile` if needed) and restart `pnpm dev`. The e2e suite reports this as `Sign in to AWS: aws sso login`.                                                                                                                            |
