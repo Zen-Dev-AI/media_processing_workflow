@@ -1,3 +1,5 @@
 cdk.out/
 # Stack outputs include the AWS account ID.
 cdk-outputs.json
+# Context lookups (availability zones, prefix lists) hold the account ID.
+cdk.context.json

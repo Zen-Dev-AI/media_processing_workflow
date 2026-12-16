@@ -26,6 +26,7 @@ import { JobStatusActivities } from '../activities/job-status.activities.js';
 import { MediaActivities } from '../activities/media.activities.js';
 import { OutputActivities } from '../activities/output.activities.js';
 import type { EnvConfig } from '../config/env.schema.js';
+import { temporalConnectionOptionsFrom } from './temporal-connection.js';
 import {
   reconcileScheduleId,
   upsertReconcileSchedule,
@@ -69,7 +70,9 @@ export class TemporalWorkerService
       infer: true,
     });
 
-    this.connection = await NativeConnection.connect({ address });
+    this.connection = await NativeConnection.connect(
+      temporalConnectionOptionsFrom(this.config),
+    );
     const activities = this.activities();
     // Workflows, status writes, promote, probe, thumbnail and the playlist.
     const main = await Worker.create({

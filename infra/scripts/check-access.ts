@@ -38,8 +38,8 @@ import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import {
-  isStageName,
-  STAGE_NAMES,
+  isLocalStageName,
+  LOCAL_STAGE_NAMES,
   stackNameFor,
   type StageName,
 } from '../lib/config/stages.js';
@@ -447,8 +447,10 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
 }
 
 const stage = process.argv[2];
-if (!stage || !isStageName(stage)) {
-  console.error(`Usage: pnpm infra:check-access <${STAGE_NAMES.join('|')}>`);
+if (!stage || !isLocalStageName(stage)) {
+  console.error(
+    `Usage: pnpm infra:check-access <${LOCAL_STAGE_NAMES.join('|')}> (local stages only)`,
+  );
   process.exit(2);
 }
 try {

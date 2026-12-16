@@ -1,20 +1,25 @@
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 
-import { STAGE_NAMES, STAGES, stackNameFor } from '../lib/config/stages.js';
+import {
+  LOCAL_STAGE_NAMES,
+  type LocalStageName,
+  STAGES,
+  stackNameFor,
+} from '../lib/config/stages.js';
 import { MediaIngestionStack } from '../lib/stacks/media-ingestion-stack.js';
 import { arnOf, logicalId, objectsArnOf, resourceOf } from './support/cdk.js';
 
-function synth(stage: (typeof STAGE_NAMES)[number]) {
+function synth(stage: LocalStageName) {
   const stack = new MediaIngestionStack(new App(), stackNameFor(stage), {
     stage,
-    webOrigin: STAGES[stage].webOrigin,
   });
   return { stack, template: Template.fromStack(stack) };
 }
 
 // The constructs have their own tests; these check how one stage wires them.
-describe.each(STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
+// The staging stage has its own tests (staging-stack.spec.ts).
+describe.each(LOCAL_STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
   it("lets browser uploads in only from the stage's web origin", () => {
     const { stack, template } = synth(stage);
 

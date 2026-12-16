@@ -43,6 +43,37 @@ describe('migrateDatabase', () => {
     expect(logs).toEqual([]);
   });
 
+  it('builds the URL from the separate fields of a deployed stage', async () => {
+    const { deps: d } = deps(async () => {});
+    const env = {
+      DATABASE_HOST: 'db.internal',
+      DATABASE_PORT: '5432',
+      DATABASE_NAME: 'app_db',
+      DATABASE_USER: 'app',
+      DATABASE_PASSWORD: 'p@ss',
+      DATABASE_SSL: 'require',
+    };
+
+    await expect(migrateDatabase(env, d)).resolves.toBe(0);
+
+    expect(d.apply).toHaveBeenCalledExactlyOnceWith(
+      'postgresql://app:p%40ss@db.internal:5432/app_db?sslmode=require',
+    );
+  });
+
+  it('returns 1 without connecting when only some fields are set', async () => {
+    const { deps: d, errors } = deps(async () => {});
+
+    await expect(
+      migrateDatabase({ DATABASE_HOST: 'db.internal' }, d),
+    ).resolves.toBe(1);
+
+    expect(d.apply).not.toHaveBeenCalled();
+    expect(errors[0]).toMatch(
+      /^\[migrate\] Invalid configuration: DATABASE_PORT: Set all of/,
+    );
+  });
+
   it.each([
     ['missing', {}],
     ['not a postgres URL', { DATABASE_URL: 'mysql://localhost/app' }],

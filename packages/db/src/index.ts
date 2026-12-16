@@ -1,4 +1,5 @@
 export * from './client.js';
+export * from './database-url.js';
 export * from './migrate.js';
 export * from './schema.js';
 export {

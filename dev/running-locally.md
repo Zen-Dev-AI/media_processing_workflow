@@ -285,15 +285,14 @@ pnpm infra:destroy dev
 
 Deletes the stack: both buckets (emptied first, files included), both queues and both roles. Pass `--force` to skip the confirmation. Destroying `dev` leaves the app `.env` files pointing at resources that no longer exist; deploy again before the next `pnpm dev`.
 
-Two empty CloudWatch log groups from CDK's helper Lambdas stay behind (not billable). To remove them (PowerShell; replace `dev` with the stage):
+After the stack is gone, destroy also cleans up what CloudFormation doesn't own:
 
-```powershell
-aws logs describe-log-groups --log-group-name-prefix /aws/lambda/MediaIngestion-dev --query "logGroups[].logGroupName" --output text |
-  ForEach-Object { $_ -split '\s+' } | Where-Object { $_ } |
-  ForEach-Object { aws logs delete-log-group --log-group-name $_ }
-```
+- the CloudWatch log groups of the stage's CDK helper Lambdas (`/aws/lambda/MediaIngestion-<stage>-*`), which Lambda creates on first run;
+- deploy assets that no stack in the account and region references any more (files in the CDK bootstrap bucket and images in its ECR repository), with `cdk gc`. Assets of stacks that are still deployed stay.
 
-The `CDKToolkit` bootstrap stack also stays; it is shared by every CDK app in the account.
+If either step fails, destroy still succeeds and prints a warning. Don't run a destroy while another CDK app in the same account is mid-deploy: `cdk gc` could delete the assets it has just uploaded.
+
+The `CDKToolkit` bootstrap stack stays; it is shared by every CDK app in the account.
 
 ---
 
@@ -373,6 +372,34 @@ pnpm --filter @repo/web dev
 - **Building one image directly:** `docker build -f apps/api/Dockerfile -t media-api .` (or `apps/worker/Dockerfile`), from the repository root. `.dockerignore` keeps `.env` files, `node_modules` and build output out of the build.
 
 ---
+
+### Staging Stage (Deployed in AWS)
+
+`staging` is the one stage that runs the whole system in AWS, at a public HTTPS address: the API and worker on ECS Fargate, RDS PostgreSQL, Temporal Cloud and a CloudFront distribution in front (`openspec/changes/add-staging-stage/`). It's for walkthroughs: deploy it, use it, destroy it. It holds test data only, and destroying it deletes the database with no snapshot.
+
+Before the first deploy:
+
+- **Sign in to AWS** as for `dev`, and **start Docker**: the deploy builds the API and worker images (the worker image is about 1.4 GB, so the first push takes a few minutes).
+- **The Temporal Cloud API key** must be in Secrets Manager as `prod/temporal/api_key`, with the key in the JSON field `temporal_key`, in the stage's region. You create and own it; the stage only reads it, and destroying the stage leaves it. The namespace and its endpoint are in `infra/lib/config/stages.ts`.
+
+```bash
+pnpm infra:deploy staging
+```
+
+The command checks Docker and the secret (without reading its value), builds the web app with `VITE_API_URL=/api`, runs `cdk deploy` without approval prompts, and prints the address (`https://<id>.cloudfront.net`). The first deploy takes about 15 minutes, most of it creating the database and the distribution. Then sign up at that address: staging has no development user.
+
+- The web app is served at `/` and the API at `/api` (its routes, health check and refresh cookie all live under `/api`).
+- Logs are in CloudWatch, in the groups `MediaIngestion-staging-AppsApiLogs…` (streams `api/...` and `migrate/...`) and `MediaIngestion-staging-AppsWorkerLogs…`. ECS service events show rollouts and rollbacks.
+- Every new API task migrates the database first, in a `migrate` container; the API starts only if it succeeds.
+- `pnpm infra:env` and `pnpm infra:check-access` are for the local stages only: staging's roles trust ECS tasks, not your sign-in.
+
+**Cost:** about $2 to $3 per day while deployed (load balancer, two Fargate tasks, the database, public IPv4 addresses). Destroy it when you're done:
+
+```bash
+pnpm infra:destroy staging --force
+```
+
+Afterwards nothing the stage created remains: the stack, database, load balancer, distribution, network, its generated secrets, log groups and pushed images are gone. What stays is yours: the `prod/temporal/api_key` secret (about $0.40 per month) and the Temporal Cloud namespace. Delete the secret (and revoke the key in Temporal Cloud) once you no longer need staging.
 
 ## 4. Verifying Your Local Setup
 
@@ -510,4 +537,7 @@ pnpm test:e2e
 | `429 Too Many Requests`                                                                                                                      | Five sign-in or sign-up attempts for one email within 15 minutes, or more than `THROTTLE_LIMIT` requests per minute. Wait, or restart the API (the counters are in memory).                                                                                                                |
 | `relation "jobs" does not exist`                                                                                                             | Migrations haven't been applied yet. Run `pnpm db:migrate`.                                                                                                                                                                                                                                |
 | Port `3000`, `3001`, or `5433` already in use                                                                                                | Stop the conflicting local process, or change `POSTGRES_PORT` / `API_PORT` in your `.env` files (and update `DATABASE_URL`, `VITE_API_URL`, `CORS_ORIGIN`).                                                                                                                                |
+| `pnpm infra:deploy staging` stops with `The Temporal API key secret prod/temporal/api_key does not exist`                                    | Create the secret in Secrets Manager in the stage's region, with the key in the JSON field `temporal_key` (see [Staging Stage](#staging-stage-deployed-in-aws)).                                                                                                                           |
+| Staging deploy waits, then reports that the API service rolled back                                                                          | A new API task never got healthy. Check the API log group: the `migrate/...` stream for a failed migration, the `api/...` stream for a startup error. ECS service events say why tasks stopped.                                                                                            |
+| Staging worker keeps restarting with `Request unauthorized` from Temporal                                                                    | The API key is wrong or expired, or was created less than a few minutes ago. Fix the secret's value, then force a new deployment of the worker service.                                                                                                                                    |
 | TypeScript complains about missing exports from `@repo/contracts` or `@repo/db`                                                              | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                                                                                           |

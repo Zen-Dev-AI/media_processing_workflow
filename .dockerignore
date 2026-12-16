@@ -19,6 +19,7 @@
 # CDK output (holds account ids and resource names).
 infra/cdk.out
 infra/cdk-outputs.json
+infra/cdk.context.json
 
 # Not needed to build the apps.
 .git

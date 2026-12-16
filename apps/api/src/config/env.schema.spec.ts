@@ -158,3 +158,89 @@ describe('EnvSchema development user (add-dev-user D2)', () => {
     ).toEqual([]);
   });
 });
+
+describe('EnvSchema deployed-stage settings (add-staging-stage D4, D8)', () => {
+  const fields = {
+    DATABASE_HOST: 'db.internal',
+    DATABASE_PORT: '5432',
+    DATABASE_NAME: 'app_db',
+    DATABASE_USER: 'app',
+    DATABASE_PASSWORD: 'secret',
+  };
+
+  it('keeps the local database URL by default', () => {
+    expect(EnvSchema.parse(base).DATABASE_URL).toBe(
+      'postgresql://postgres:postgres@localhost:5433/app_db',
+    );
+  });
+
+  it('builds DATABASE_URL from the separate fields, with TLS', () => {
+    const env = EnvSchema.parse({
+      ...base,
+      ...fields,
+      DATABASE_SSL: 'require',
+    });
+    expect(env.DATABASE_URL).toBe(
+      'postgresql://app:secret@db.internal:5432/app_db?sslmode=require',
+    );
+  });
+
+  it('reports a partial set of fields under the missing key', () => {
+    const result = EnvSchema.safeParse({
+      ...base,
+      DATABASE_HOST: 'db.internal',
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['DATABASE_PORT']);
+  });
+
+  it('connects to Temporal without TLS or a key by default', () => {
+    const env = EnvSchema.parse(base);
+    expect(env.TEMPORAL_API_KEY).toBeUndefined();
+    expect(env.TEMPORAL_TLS).toBe(false);
+  });
+
+  it('turns TLS on when an API key is set', () => {
+    const env = EnvSchema.parse({ ...base, TEMPORAL_API_KEY: 'key' });
+    expect(env.TEMPORAL_TLS).toBe(true);
+  });
+
+  it('lets TEMPORAL_TLS override the default', () => {
+    expect(
+      EnvSchema.parse({
+        ...base,
+        TEMPORAL_API_KEY: 'key',
+        TEMPORAL_TLS: 'false',
+      }).TEMPORAL_TLS,
+    ).toBe(false);
+    expect(
+      EnvSchema.parse({ ...base, TEMPORAL_TLS: 'true' }).TEMPORAL_TLS,
+    ).toBe(true);
+  });
+
+  it('treats a blank API key as unset', () => {
+    const env = EnvSchema.parse({ ...base, TEMPORAL_API_KEY: '' });
+    expect(env.TEMPORAL_API_KEY).toBeUndefined();
+    expect(env.TEMPORAL_TLS).toBe(false);
+  });
+});
+
+describe('EnvSchema API_BASE_PATH (add-staging-stage D8)', () => {
+  it.each([
+    [undefined, ''],
+    ['', ''],
+    ['api', 'api'],
+    ['/api/', 'api'],
+    ['api/v1', 'api/v1'],
+  ])('reads %j as %j', (value, expected) => {
+    expect(
+      EnvSchema.parse({ ...base, API_BASE_PATH: value }).API_BASE_PATH,
+    ).toBe(expected);
+  });
+
+  it.each(['API', 'a b', 'api//v1', '../x'])('refuses %j', (value) => {
+    expect(EnvSchema.safeParse({ ...base, API_BASE_PATH: value }).success).toBe(
+      false,
+    );
+  });
+});

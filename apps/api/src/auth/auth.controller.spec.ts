@@ -258,3 +258,59 @@ describe('AuthController with COOKIE_SECURE=false', () => {
     expect(cookie).toMatch(/HttpOnly/);
   });
 });
+
+// deployed-stage: Session survives a reload. Behind one public address the
+// API lives under /api, and the refresh cookie must follow it there.
+describe('AuthController with API_BASE_PATH=api (add-staging-stage D8)', () => {
+  let testDb: TestDb;
+  let app: INestApplication;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    testDb = await createTestDb();
+    ({ app, baseUrl } = await createAuthTestApp(testDb, {
+      env: { API_BASE_PATH: '/api/' },
+    }));
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await testDb.close();
+  });
+
+  const post = (path: string, body?: unknown, cookie?: string) =>
+    fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        ...(body !== undefined && { 'content-type': 'application/json' }),
+        ...(cookie && { cookie }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  it('serves the routes under /api only', async () => {
+    const body = { email: 'ada@example.com', password: PASSWORD };
+    expect((await post('/auth/sign-up', body)).status).toBe(404);
+    expect((await post('/api/auth/sign-up', body)).status).toBe(201);
+  });
+
+  it('scopes the cookie to /api/auth/token and refreshes with it there', async () => {
+    const signedIn = await post('/api/auth/token', {
+      email: 'ada@example.com',
+      password: PASSWORD,
+    });
+    expect(signedIn.status).toBe(200);
+    const header = signedIn.headers
+      .getSetCookie()
+      .find((c) => c.startsWith(`${COOKIE}=`))!;
+    expect(header).toMatch(/;\s*Path=\/api\/auth\/token(;|$)/);
+
+    const refreshed = await post(
+      '/api/auth/token/refresh',
+      undefined,
+      header.split(';')[0],
+    );
+    expect(refreshed.status).toBe(200);
+    expect(TokenResponseSchema.parse(await refreshed.json())).toBeDefined();
+  });
+});

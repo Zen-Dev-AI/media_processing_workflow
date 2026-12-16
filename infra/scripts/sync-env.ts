@@ -7,8 +7,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import {
-  isStageName,
-  STAGE_NAMES,
+  isLocalStageName,
+  LOCAL_STAGE_NAMES,
   type StageName,
 } from '../lib/config/stages.js';
 import { appEnvFor, type AppName } from './app-env.js';
@@ -44,8 +44,10 @@ export function syncEnv(stage: StageName): void {
 const isMain = process.argv[1]?.endsWith('sync-env.js');
 if (isMain) {
   const stage = process.argv[2];
-  if (!stage || !isStageName(stage)) {
-    console.error(`Usage: pnpm infra:env <${STAGE_NAMES.join('|')}>`);
+  if (!stage || !isLocalStageName(stage)) {
+    console.error(
+      `Usage: pnpm infra:env <${LOCAL_STAGE_NAMES.join('|')}> (local stages only)`,
+    );
     process.exit(2);
   }
   try {
