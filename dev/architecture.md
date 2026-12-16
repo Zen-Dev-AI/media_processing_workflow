@@ -339,9 +339,9 @@ Defined in `turbo.json`:
 
 1. **Define once** in `@repo/contracts` (e.g. `packages/contracts/src/jobs.ts`).
 2. **Backend validation & serialization (`@repo/api`)**:
-   - Wrap schemas using `createZodDto()` from `nestjs-zod`.
-   - `ZodValidationPipe` and `ZodSerializerInterceptor` are registered globally in `AppModule`.
-   - Route handlers decorated with `@ZodSerializerDto(...)` enforce response shapes at runtime.
+   - NestJS 12's built-in `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` are registered globally in `AppModule`; Zod 4 schemas are Standard Schemas, so no adapter library is needed.
+   - Handlers pass the contract schema to `@Body({ schema })` / `@Query({ schema })` and declare `@SerializeOptions({ schema })`, which strips undeclared fields and rejects a response that breaks its contract (500).
+   - A failed request schema throws a `BadRequestException` with one `path: message` per issue; `AllExceptionsFilter` joins them with `; ` into the `ApiErrorResponse` `message`.
 3. **Frontend validation & typed HTTP (`@repo/web`)**:
    - `src/api/client.ts` exports one shared `ky` instance whose error hook surfaces the API's error `message`. Each `src/api/<entity>.ts` module parses responses against `@repo/contracts` schemas; request bodies are typed by the contracts and validated by the API.
    - TanStack Form consumes Zod v4 schemas directly via Standard Schema validation.

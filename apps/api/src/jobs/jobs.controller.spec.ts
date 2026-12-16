@@ -162,6 +162,36 @@ describe('JobsController', () => {
       expect(body.job.outputs.thumbnailUrl).toContain('thumbnail.jpg');
     });
 
+    // The global serializer applies the handler's response schema
+    // (use-native-schema-validation D2): fields it does not declare never
+    // reach the client.
+    it('drops fields the response schema does not declare', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+      const service = app.get(JobsService);
+      const original = service.get.bind(service);
+      const spy = vi
+        .spyOn(service, 'get')
+        .mockImplementationOnce(async (id) => {
+          const detail = await original(id);
+          return {
+            ...detail,
+            internal: 'top',
+            job: { ...detail.job, sourceKey: 'uploads/secret' },
+          } as typeof detail;
+        });
+
+      const res = await get(`/jobs/${job.id}`);
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown> & {
+        job: Record<string, unknown>;
+      };
+      expect(body.job['id']).toBe(job.id);
+      expect(body).not.toHaveProperty('internal');
+      expect(body.job).not.toHaveProperty('sourceKey');
+      spy.mockRestore();
+    });
+
     it.each([randomUUID(), 'not-a-uuid'])('answers 404 for %s', async (id) => {
       const res = await get(`/jobs/${id}`);
 

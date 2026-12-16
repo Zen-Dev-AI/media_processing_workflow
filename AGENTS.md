@@ -7,7 +7,7 @@ Guidelines for coding agents and contributors working in this monorepo.
 - `packages/typescript-config` (`@repo/typescript-config`): Shared `base.json`, `node.json`, and `react-app.json`.
 - `packages/contracts` (`@repo/contracts`): Zod v4 schemas and inferred TypeScript types only. Zero DB or framework dependencies.
 - `packages/db` (`@repo/db`): Drizzle ORM schema, client factory, SQL migrations, and `runMigrations()`.
-- `apps/api` (`@repo/api`): NestJS 12 REST API (`nestjs-zod`, `nestjs-pino`, `helmet`, Vitest 4).
+- `apps/api` (`@repo/api`): NestJS 12 REST API (`nestjs-pino`, `helmet`, Vitest 4).
 - `apps/web` (`@repo/web`): TanStack Start (Vite 8, React 19, TanStack Router, TanStack Query, TanStack Form, Tailwind CSS v4, `ky`).
 - `apps/e2e` (`@repo/e2e`): Playwright E2E and API contract test suite.
 - `infra` (`@repo/infra`): AWS CDK app. `bin/` entry, `lib/` constructs and stacks, `test/` assertion tests (the one workspace whose tests are not co-located).
@@ -21,7 +21,7 @@ Guidelines for coding agents and contributors working in this monorepo.
    - `packages/contracts` MUST NOT import Drizzle, NestJS, or React.
 4. **Contract-first validation:**
    - Define request/response/error schemas in `@repo/contracts` using Zod v4 (`z.uuid()`, `z.iso.datetime()`).
-   - Wrap schemas with `createZodDto()` in `apps/api` and decorate handlers with `@ZodSerializerDto(...)`.
+   - In `apps/api`, pass the schema to the parameter decorator (`@Body({ schema: CreateUploadRequestSchema }) body: CreateUploadRequest`, likewise `@Query`/`@Param`) and declare the response with `@SerializeOptions({ schema: ... })`. The global `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` (both from `@nestjs/common`) apply them; a `@Body`/`@Query` without a schema is not validated, and `common/schemas-declared.spec.ts` fails on one.
    - In `apps/web`, put API calls in `src/api/<entity>.ts` using the shared ky instance from `src/api/client.ts`, and parse every response with its `@repo/contracts` schema.
 5. **NestJS DI & Testing:**
    - Do NOT use `import type` for classes injected in NestJS constructors (`emitDecoratorMetadata` needs the runtime class reference).

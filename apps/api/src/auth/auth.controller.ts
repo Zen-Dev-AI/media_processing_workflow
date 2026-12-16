@@ -12,17 +12,20 @@ import {
   Post,
   Req,
   Res,
+  SerializeOptions,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { CurrentUser as User } from '@repo/contracts/auth';
-import type { Request, Response } from 'express';
-import { ZodSerializerDto } from 'nestjs-zod';
 import {
-  CurrentUserDto,
-  SignInRequestDto,
-  SignUpRequestDto,
-  TokenResponseDto,
-} from './dto/auth.dto.js';
+  type CurrentUser as User,
+  CurrentUserSchema,
+  type SignInRequest,
+  SignInRequestSchema,
+  type SignUpRequest,
+  SignUpRequestSchema,
+  type TokenResponse,
+  TokenResponseSchema,
+} from '@repo/contracts/auth';
+import type { Request, Response } from 'express';
 import { RefreshCookie } from './refresh-cookie.js';
 import { UsersRepository } from './users.repository.js';
 
@@ -47,11 +50,11 @@ export class AuthController {
   @Public()
   @Post('sign-up')
   @HttpCode(201)
-  @ZodSerializerDto(TokenResponseDto)
+  @SerializeOptions({ schema: TokenResponseSchema })
   async signUp(
-    @Body() body: SignUpRequestDto,
+    @Body({ schema: SignUpRequestSchema }) body: SignUpRequest,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<TokenResponseDto> {
+  ): Promise<TokenResponse> {
     const passwordHash = await this.passwords.hash(body.password);
     const user = await this.users.create(body.email, passwordHash);
     return this.signIn(user, res);
@@ -60,11 +63,11 @@ export class AuthController {
   @Public()
   @Post('token')
   @HttpCode(200)
-  @ZodSerializerDto(TokenResponseDto)
+  @SerializeOptions({ schema: TokenResponseSchema })
   async token(
-    @Body() body: SignInRequestDto,
+    @Body({ schema: SignInRequestSchema }) body: SignInRequest,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<TokenResponseDto> {
+  ): Promise<TokenResponse> {
     const found = await this.users.findCredentialsByEmail(body.email);
     // Verified even for an unknown email (a dummy hash), so the timing does
     // not reveal which emails have accounts.
@@ -81,11 +84,11 @@ export class AuthController {
   @Public()
   @Post('token/refresh')
   @HttpCode(200)
-  @ZodSerializerDto(TokenResponseDto)
+  @SerializeOptions({ schema: TokenResponseSchema })
   async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<TokenResponseDto> {
+  ): Promise<TokenResponse> {
     const refreshToken = this.cookie.read(req);
     if (!refreshToken) {
       throw new UnauthorizedException(NO_REFRESH_TOKEN_MESSAGE);
@@ -120,12 +123,12 @@ export class AuthController {
 
   /** The signed-in user. */
   @Get('me')
-  @ZodSerializerDto(CurrentUserDto)
-  me(@CurrentUser() user: User): CurrentUserDto {
+  @SerializeOptions({ schema: CurrentUserSchema })
+  me(@CurrentUser() user: User): User {
     return user;
   }
 
-  private async signIn(user: User, res: Response): Promise<TokenResponseDto> {
+  private async signIn(user: User, res: Response): Promise<TokenResponse> {
     const issued = await this.tokens.issue(user.id, { method: 'password' });
     this.cookie.set(res, issued.refreshToken);
     return {

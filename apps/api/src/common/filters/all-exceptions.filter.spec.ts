@@ -2,9 +2,9 @@ import {
   type ArgumentsHost,
   BadRequestException,
   HttpStatus,
+  StandardSchemaValidationPipe,
 } from '@nestjs/common';
 import { ApiErrorResponseSchema } from '@repo/contracts/errors';
-import { ZodValidationException } from 'nestjs-zod';
 import { vi } from 'vitest';
 import { z } from 'zod';
 import { AllExceptionsFilter } from './all-exceptions.filter.js';
@@ -46,20 +46,31 @@ describe('AllExceptionsFilter', () => {
     expect(payload.requestId).toBe('req-123');
   });
 
-  it('formats ZodValidationException issues cleanly', () => {
+  it("formats the validation pipe's issues as `path: message`, joined by `; `", async () => {
     const { host, status, json } = createMockHost('req-zod');
-    const parsed = z.object({ title: z.string().min(1) }).safeParse({
-      title: '',
+    const schema = z.object({
+      title: z.string().min(1),
+      file: z.object({ size: z.number().positive() }),
     });
+    const input = { title: '', file: { size: 0 } };
+    const parsed = schema.safeParse(input);
     if (parsed.success) {
       throw new Error('Expected schema parse to fail');
     }
+    // The message format the API sent before this pipe, which must not change.
+    const expected = parsed.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    const error: unknown = await new StandardSchemaValidationPipe()
+      .transform(input, { type: 'body', schema })
+      .catch((e: unknown) => e);
 
-    filter.catch(new ZodValidationException(parsed.error), host);
+    filter.catch(error, host);
 
     expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
     const payload = ApiErrorResponseSchema.parse(json.mock.calls[0]?.[0]);
-    expect(payload.message).toContain('title:');
+    expect(payload.message).toBe(expected);
+    expect(payload.message).toContain('file.size: ');
     expect(payload.requestId).toBe('req-zod');
   });
 

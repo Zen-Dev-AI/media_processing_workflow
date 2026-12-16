@@ -1,6 +1,16 @@
-import { Body, Controller, HttpCode, Post } from '@nestjs/common';
-import { ZodSerializerDto } from 'nestjs-zod';
-import { CreateUploadDto, CreateUploadResponseDto } from './dto/upload.dto.js';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  Post,
+  SerializeOptions,
+} from '@nestjs/common';
+import {
+  type CreateUploadRequest,
+  CreateUploadRequestSchema,
+  type CreateUploadResponse,
+  CreateUploadResponseSchema,
+} from '@repo/contracts/uploads';
 import { UploadsService } from './uploads.service.js';
 
 @Controller('uploads')
@@ -9,10 +19,10 @@ export class UploadsController {
 
   @Post()
   @HttpCode(201)
-  @ZodSerializerDto(CreateUploadResponseDto)
+  @SerializeOptions({ schema: CreateUploadResponseSchema })
   async create(
-    @Body() body: CreateUploadDto,
-  ): Promise<CreateUploadResponseDto> {
+    @Body({ schema: CreateUploadRequestSchema }) body: CreateUploadRequest,
+  ): Promise<CreateUploadResponse> {
     return this.uploadsService.create(body);
   }
 }

@@ -7,13 +7,14 @@ import {
   type INestApplication,
   Module,
   type Provider,
+  StandardSchemaSerializerInterceptor,
+  StandardSchemaValidationPipe,
   type Type,
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { TestDb } from '@repo/db/testing';
-import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
 import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter.js';
 import { validateEnv } from '../config/env.schema.js';
 import { DRIZZLE_DB } from '../db/database.module.js';
@@ -80,8 +81,11 @@ export async function createAuthTestApp(
     providers: [
       ...providers,
       { provide: APP_FILTER, useClass: AllExceptionsFilter },
-      { provide: APP_PIPE, useClass: ZodValidationPipe },
-      { provide: APP_INTERCEPTOR, useClass: ZodSerializerInterceptor },
+      { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
+      {
+        provide: APP_INTERCEPTOR,
+        useClass: StandardSchemaSerializerInterceptor,
+      },
     ],
   });
 
