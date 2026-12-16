@@ -258,6 +258,7 @@ Outputs are written to `cdk-outputs.json` like the other stages. The apps' `.env
 - **`infra:env` and `infra:check-access` refuse staging.** Both assume the roles with the developer's sign-in, which the staging roles don't trust. A deployed stage also runs its own apps.
 - **Destroying staging may need the web build.** `cdk destroy` synthesizes the stack, which bundles `apps/web/dist/client`, so the destroy command builds it first when it's missing.
 - **Database TLS encrypts without verifying the server.** postgres-js maps `sslmode=require` to `ssl: 'require'`: the connection is encrypted, but the RDS certificate isn't checked against the RDS CA. That's accepted for staging, with traffic inside the VPC. Verifying it would mean shipping the RDS CA bundle in the image and using `verify-full`.
+- **The new destroy, checked on `e2e` (task 7.2).** After e2e passed 49/49 on a fresh `e2e` stage, `pnpm infra:destroy e2e --force` removed the stack, then deleted 8 helper log groups (2 from this run, plus 6 left by earlier runs). `cdk gc` then deleted 108 unused files (7.4 MB) from the bootstrap bucket and kept exactly one, the asset `MediaIngestion-dev` references.
 
 ## Migration Plan
 

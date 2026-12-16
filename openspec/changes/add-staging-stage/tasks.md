@@ -54,7 +54,7 @@ No contract or database schema changes. The order follows the vertical slice: `@
 ## 7. Verification
 
 - [x] 7.1 Run the verification commands from AGENTS.md at the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check`, `pnpm turbo test`.
-- [ ] 7.2 E2E against the `e2e` stage (deploy, run, destroy), to show the local defaults are unchanged. After destroy, check that no `/aws/lambda/MediaIngestion-e2e-*` log group remains, and that the `dev` stack's assets survived the cleanup.
+- [x] 7.2 E2E against the `e2e` stage (deploy, run, destroy), to show the local defaults are unchanged. After destroy, check that no `/aws/lambda/MediaIngestion-e2e-*` log group remains, and that the `dev` stack's assets survived the cleanup.
 - [ ] 7.3 Deploy staging with `pnpm infra:deploy staging`. Check the template and the task definitions hold no secret values, a direct request to the load balancer's DNS name times out, and a direct connection to a task's public IP on 3001 is refused.
 - [ ] 7.4 Walk through staging in the browser at the printed URL:
   - sign up and upload a clip, follow it live to `awaiting_review`, approve it, and watch it reach `completed`;
