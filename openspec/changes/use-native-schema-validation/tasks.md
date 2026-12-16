@@ -22,11 +22,11 @@ The order follows the vertical slice. No contracts or db work is needed: the sch
 ## 4. Docs and end to end
 
 - [x] 4.1 Update `AGENTS.md`: drop `nestjs-zod` from the `apps/api` line, and replace rule 4's `createZodDto()` / `@ZodSerializerDto` bullet with schemas on `@Body`/`@Query`/`@Param` and `@SerializeOptions({ schema })`, using the global `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor`. Update `dev/adding-a-feature.md` (steps 1 and 3) and `dev/architecture.md` (lines 342–344) to match.
-- [ ] 4.2 Run `pnpm test:e2e` with the `e2e` stage deployed. All tests pass unchanged, including the API contract tests that check `400` bodies.
+- [x] 4.2 Run `pnpm test:e2e` with the `e2e` stage deployed. All tests pass unchanged, including the API contract tests that check `400` bodies.
 
 ## 5. Verification
 
-- [ ] 5.1 Run from the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`. Then decide with the user whether to destroy the `e2e` stage.
+- [x] 5.1 Run from the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check` and `pnpm turbo test`. Then decide with the user whether to destroy the `e2e` stage.
 
 ## Workflow follow-up
 
