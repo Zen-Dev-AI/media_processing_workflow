@@ -23,7 +23,7 @@ Build each feature as a vertical slice: contracts, database, API, web app, e2e t
 ## Step 3: Implement NestJS Module (`apps/api`)
 
 1. Create `apps/api/src/<entity>/dto/<entity>.dto.ts` wrapping your `@repo/contracts` schemas with `createZodDto()`.
-2. Create `<entity>.service.ts` injecting `@Inject(DRIZZLE_DB) private readonly db: Database` and serializing `Date` columns with `.toISOString()`.
+2. Create `<entity>.service.ts` injecting `@Inject(DRIZZLE_DB) private readonly db: Database` and serializing `Date` columns with `.toISOString()`. The service runs its own Drizzle queries; add a `<entity>.repository.ts` only when another service needs the same query or write (see "Data access" in `AGENTS.md`).
 3. Create `<entity>.controller.ts` with `@ZodSerializerDto(...)` on each handler.
 4. Register `<Entity>Module` in `apps/api/src/app.module.ts`.
 5. Unit-test the service against PGlite (`createTestDb()` from `@repo/db/testing`), with a `<entity>.factory.ts` for test data.
