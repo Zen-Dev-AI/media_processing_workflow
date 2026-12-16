@@ -51,7 +51,7 @@ flowchart LR
 
 ## 7. What I'd do differently (30 s)
 
-- **One job-state transition function from day one.** Four writers each hand-wrote their own guards, and they drifted.
+- **One job-state transition function from day one.** Three writers (ingestion, the status activities and the reconciler) each hand-wrote their own guards, and they drifted: the reconciler can complete a review for any open job, while `markReviewed` requires `awaiting_review`.
 - **Review API waits for "accepted", not "completed".** Today a slow database can return `503` for a decision that was already recorded.
 - **Observability earlier:** traces across API → Temporal → worker, and a "why is this job stuck" dashboard.
 - **Paging and source download from the start:** both were obvious once I thought about a month of data instead of a demo.

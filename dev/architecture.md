@@ -104,6 +104,8 @@ Jobs are not created by an API call. A browser uploads a file straight to object
    worker activities  --guarded UPDATEs-->  Postgres "jobs"  <--  api GET /jobs  <--  browser (polls every 2 s)
 ```
 
+Activities and API services run their own Drizzle queries; a guarded write has one owner, and a write that both apps need belongs in a shared package (see "Data access" in `AGENTS.md`).
+
 - **At-least-once delivery.** SQS can deliver an event more than once, so creating a job is idempotent (the job id comes from the object key), and Temporal rejects a second run with the same workflow ID.
 - **Retries go through the queue.** If the workflow cannot be started, the consumer leaves the message on the queue; SQS delivers it again after the visibility timeout. After `INGESTION_MAX_START_ATTEMPTS` deliveries the job is marked `failed` (`Could not start processing`).
 - **Two buckets.** The ingest bucket is a landing zone that cleans itself up; the workflow's first step promotes the file into the media bucket, which keeps it.
