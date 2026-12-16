@@ -10,6 +10,7 @@ They are written the way a system design interview runs. Start from the problem 
 
 | #   | Doc                                                              | What you learn                                                                                                      |
 | --- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 0   | [The one-pager](00-one-pager.md)                                 | The 5-minute interview story: problem, role, architecture, decisions, what broke, results, what I'd change.         |
 | 1   | [Business domain](01-business-domain.md)                         | The problem, the actors, the vocabulary, the job and step state machines, requirements and capacity estimates.      |
 | 2   | [Architecture overview](02-architecture-overview.md)             | The components, what each one owns, sync and async boundaries, deployment topology and the technology choices.      |
 | 3   | [Data model](03-data-model.md)                                   | Tables, keys and object-storage layout, and why Postgres (not Temporal, not S3) is the source of truth.             |
@@ -23,7 +24,7 @@ They are written the way a system design interview runs. Start from the problem 
 | 11  | [Scaling and evolution](11-scaling-and-evolution.md)             | Bottlenecks, how each part scales out, the planned AWS deployment, and the known limits.                            |
 | 12  | [Interview questions](12-interview-questions.md)                 | Practice questions about this system, with answers that point back into these docs.                                 |
 
-If you only have half an hour, read 1, 2, 5 and 6. Those cover the core idea: a durable workflow engine drives the processing, and a relational database stays the single source of truth that the UI reads.
+If you only have five minutes, read 0. If you only have half an hour, read 1, 2, 5 and 6. Those cover the core idea: a durable workflow engine drives the processing, and a relational database stays the single source of truth that the UI reads.
 
 ## The system in one picture
 
