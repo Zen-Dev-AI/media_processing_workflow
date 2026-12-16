@@ -30,6 +30,11 @@ export function isFinalJobStatus(status: JobStatus): boolean {
   return FINAL_JOB_STATUSES.includes(status);
 }
 
+/** Statuses a job can still leave: every status that is not final. */
+export const OPEN_JOB_STATUSES: readonly JobStatus[] = JOB_STATUSES.filter(
+  (status) => !isFinalJobStatus(status),
+);
+
 // Error messages are a single human-readable line, never a stack trace.
 export const JOB_ERROR_MESSAGE_MAX_LENGTH = 500;
 
@@ -138,8 +143,30 @@ export const JobDetailResponseSchema = z.object({
 });
 export type JobDetailResponse = z.infer<typeof JobDetailResponseSchema>;
 
+/** Jobs per page of `GET /jobs` unless `limit` says otherwise. */
+export const JOB_LIST_DEFAULT_LIMIT = 50;
+export const JOB_LIST_MAX_LIMIT = 100;
+
+/**
+ * `GET /jobs` query (harden-for-growth D2): newest first, one page at a
+ * time. `cursor` is the `nextCursor` of the previous page; treat it as
+ * opaque.
+ */
+export const JobListQuerySchema = z.object({
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(JOB_LIST_MAX_LIMIT)
+    .default(JOB_LIST_DEFAULT_LIMIT),
+  cursor: z.uuid().optional(),
+});
+export type JobListQuery = z.infer<typeof JobListQuerySchema>;
+
 export const JobListResponseSchema = z.object({
   jobs: z.array(JobSchema),
+  /** Pass as `cursor` for the next page; `null` on the last page. */
+  nextCursor: z.uuid().nullable(),
 });
 export type JobListResponse = z.infer<typeof JobListResponseSchema>;
 

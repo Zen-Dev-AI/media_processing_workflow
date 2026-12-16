@@ -83,7 +83,7 @@ describe('processJob workflow', () => {
 
   function mockActivities(overrides: Partial<Mocks> = {}): Mocks {
     return {
-      markRunning: vi.fn(async () => {}),
+      markRunning: vi.fn(async () => 'running'),
       markFailed: vi.fn(async () => {}),
       markAwaitingReview: vi.fn(async () => {}),
       markReviewed: vi.fn(async () => {}),
@@ -508,6 +508,47 @@ describe('processJob workflow', () => {
     },
     60_000,
   );
+
+  // stop-run-for-ended-job: a run that starts for a job the API already
+  // marked failed (a start that timed out but reached Temporal) does nothing.
+  it.each([
+    ['failed', 'Job is failed; processing skipped'],
+    [null, 'Job is missing; processing skipped'],
+  ])(
+    'stops without touching the job when markRunning returns %s',
+    async (status, message) => {
+      const activities = mockActivities({
+        markRunning: vi.fn(async () => status),
+      });
+
+      const { outcome } = await start(activities);
+      const err = await outcome;
+
+      expect(err).toBeInstanceOf(WorkflowFailedError);
+      expect((err as WorkflowFailedError).cause).toMatchObject({
+        type: 'JobNotRunnable',
+        message,
+        nonRetryable: true,
+      });
+      expect(activities.markRunning).toHaveBeenCalledTimes(1);
+      for (const [name, mock] of Object.entries(activities)) {
+        if (name !== 'markRunning') expect(mock).not.toHaveBeenCalled();
+      }
+    },
+    60_000,
+  );
+
+  it('carries on when markRunning has no result (recorded before the change, design D3)', async () => {
+    const activities = mockActivities({
+      markRunning: vi.fn(async () => undefined),
+    });
+    const { handle, outcome } = await startAndAwaitReview(activities);
+
+    await handle.executeUpdate('submitReview', { args: [APPROVE] });
+
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+    expect(activities.promoteSource).toHaveBeenCalled();
+  }, 60_000);
 
   it('records a failure that happens before processing starts', async () => {
     const activities = mockActivities({

@@ -14,8 +14,9 @@ import { insertJob, insertSteps } from '../jobs/jobs.factory.js';
 import { JOB_CHANGED_CHANNEL } from './postgres-job-change-feed.js';
 
 // The notify_job_changed triggers (migration 0005, add-live-job-updates
-// D2; payload from 0006, improve-live-update-efficiency D1), run against
-// PGlite with the real migrations.
+// D2; payload from 0006, improve-live-update-efficiency D1; reconcile check
+// time ignored from 0007, harden-for-growth D1), run against PGlite with the
+// real migrations.
 describe('job change triggers', () => {
   let testDb: TestDb;
   let notified: string[];
@@ -115,5 +116,32 @@ describe('job change triggers', () => {
     await settled();
 
     expect(notified).toEqual([]);
+  });
+
+  it('sends nothing when only the reconcile check time changes', async () => {
+    const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+    await settled();
+    notified = [];
+
+    await testDb.db
+      .update(jobs)
+      .set({ reconciledAt: sql`now()` })
+      .where(eq(jobs.id, job.id));
+    await settled();
+
+    expect(notified).toEqual([]);
+  });
+
+  it('still announces a change made together with the check time', async () => {
+    const job = await insertJob(testDb.db, { status: 'running' });
+    await settled();
+    notified = [];
+
+    await testDb.db
+      .update(jobs)
+      .set({ status: 'failed', reconciledAt: sql`now()` })
+      .where(eq(jobs.id, job.id));
+
+    await vi.waitFor(() => expect(notified).toEqual([`job:${job.id}`]));
   });
 });

@@ -6,6 +6,7 @@ import {
   jobDetailRefetchInterval,
   jobsQueryOptions,
   JobNotFoundError,
+  listJobs,
 } from './jobs';
 
 const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
@@ -72,6 +73,57 @@ describe('jobsQueryOptions', () => {
       JOBS_REFETCH_INTERVAL_MS,
     );
     expect(jobsQueryOptions(true).refetchInterval).toBe(false);
+  });
+});
+
+describe('jobsQueryOptions paging', () => {
+  const page = (nextCursor: string | null) => ({ jobs: [], nextCursor });
+
+  it('starts with no cursor and asks for the next page with nextCursor', () => {
+    const options = jobsQueryOptions(true);
+    expect(options.initialPageParam).toBeUndefined();
+    expect(options.getNextPageParam(page(JOB_ID), [], undefined, [])).toBe(
+      JOB_ID,
+    );
+  });
+
+  it('stops after the last page', () => {
+    expect(
+      jobsQueryOptions(true).getNextPageParam(page(null), [], undefined, []),
+    ).toBeUndefined();
+  });
+});
+
+describe('listJobs', () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>();
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    session.start({
+      accessToken: 'token',
+      expiresIn: 900,
+      user: { id: '0f8fad5b-d9cb-469f-a165-70867728950e', email: 'a@b.c' },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+    session.clear();
+  });
+
+  it('asks for the first page without a cursor, and later ones with it', async () => {
+    const { steps: _steps, outputs: _outputs, ...listed } = JOB;
+    fetchMock.mockImplementation(async () =>
+      json({ jobs: [listed], nextCursor: JOB_ID }),
+    );
+
+    expect(await listJobs()).toEqual({ jobs: [listed], nextCursor: JOB_ID });
+    await listJobs(JOB_ID);
+
+    const urls = fetchMock.mock.calls.map(([req]) => new URL(req.url));
+    expect(urls[0]?.searchParams.has('cursor')).toBe(false);
+    expect(urls[1]?.searchParams.get('cursor')).toBe(JOB_ID);
   });
 });
 

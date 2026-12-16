@@ -1,17 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ProcessJobResult } from '@repo/contracts/processing';
+import { OPEN_JOB_STATUSES } from '@repo/contracts/jobs';
 import { STEP_NAMES } from '@repo/contracts/steps';
-import {
-  and,
-  asc,
-  type Database,
-  eq,
-  inArray,
-  jobs,
-  jobSteps,
-  lt,
-  sql,
-} from '@repo/db';
+import { and, asc, type Database, eq, jobs, jobSteps, lt, sql } from '@repo/db';
 import {
   type Client,
   WorkflowFailedError,
@@ -34,7 +25,16 @@ export const STALE_AFTER = '2 minutes';
 /** At most this many jobs per reconcile run. */
 export const RECONCILE_BATCH_SIZE = 100;
 
-const OPEN_JOB_STATUSES = ['queued', 'running', 'awaiting_review'] as const;
+/**
+ * The open-status test as a literal, matching the partial index
+ * `jobs_reconcile_due_idx` so the planner can use it.
+ */
+const OPEN_JOB = sql.raw(
+  `${jobs.status.name} in (${OPEN_JOB_STATUSES.map((s) => `'${s}'`).join(', ')})`,
+);
+
+/** When the job was last written or found alive: the index's expression. */
+const LAST_SEEN = sql`greatest(${jobs.updatedAt}, ${jobs.reconciledAt})`;
 
 /**
  * Finds jobs whose processing run ended without the job's status being
@@ -51,17 +51,21 @@ export class ReconcileActivities implements ReconcileActivitiesApi {
     @Inject(TEMPORAL_CLIENT) private readonly client: Client,
   ) {}
 
+  /**
+   * The open jobs not seen alive for STALE_AFTER, least recently seen first
+   * (harden-for-growth D1). A job counts as seen when it is written or when
+   * a reconcile finds its run still going, so jobs that legitimately wait
+   * (for review, or a long transcode) rotate to the back instead of filling
+   * every batch.
+   */
   async findUnfinishedJobs(): Promise<string[]> {
     const rows = await this.db
       .select({ id: jobs.id })
       .from(jobs)
       .where(
-        and(
-          inArray(jobs.status, [...OPEN_JOB_STATUSES]),
-          lt(jobs.updatedAt, sql`now() - ${STALE_AFTER}::interval`),
-        ),
+        and(OPEN_JOB, lt(LAST_SEEN, sql`now() - ${STALE_AFTER}::interval`)),
       )
-      .orderBy(asc(jobs.updatedAt))
+      .orderBy(asc(LAST_SEEN), asc(jobs.id))
       .limit(RECONCILE_BATCH_SIZE);
     return rows.map((row) => row.id);
   }
@@ -73,7 +77,7 @@ export class ReconcileActivities implements ReconcileActivitiesApi {
     try {
       status = (await handle.describe()).status.name;
     } catch (err) {
-      if (err instanceof WorkflowNotFoundError) return 'unchanged';
+      if (err instanceof WorkflowNotFoundError) return this.checked(jobId);
       throw err;
     }
 
@@ -97,8 +101,21 @@ export class ReconcileActivities implements ReconcileActivitiesApi {
         return this.fail(jobId, ENDED_UNEXPECTEDLY_MESSAGE);
       default:
         // RUNNING, including a job waiting for review however long.
-        return 'unchanged';
+        return this.checked(jobId);
     }
+  }
+
+  /**
+   * Records that the job was checked and left as it is, which moves it to
+   * the back of findUnfinishedJobs. Changes nothing a client sees (the
+   * notify trigger ignores this column).
+   */
+  private async checked(jobId: string): Promise<ReconcileOutcome> {
+    await this.db
+      .update(jobs)
+      .set({ reconciledAt: sql`now()` })
+      .where(this.openJob(jobId));
+    return 'unchanged';
   }
 
   /** The run completed: approved or rejected, as its result says. */
@@ -194,10 +211,7 @@ export class ReconcileActivities implements ReconcileActivitiesApi {
   }
 
   private openJob(jobId: string) {
-    return and(
-      eq(jobs.id, jobId),
-      inArray(jobs.status, [...OPEN_JOB_STATUSES]),
-    );
+    return and(eq(jobs.id, jobId), OPEN_JOB);
   }
 
   private outcome(

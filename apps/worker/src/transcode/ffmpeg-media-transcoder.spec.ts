@@ -1,15 +1,23 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { ConfigService } from '@nestjs/config';
 import { HLS_RENDITIONS } from '@repo/contracts/steps';
 import type { MediaMetadata } from '@repo/contracts/uploads';
 import type { EnvConfig } from '../config/env.schema.js';
-import { serveFixtures } from '../testing/serve-fixtures.js';
+import { FIXTURES, serveFixtures } from '../testing/serve-fixtures.js';
 import { FfmpegMediaTranscoder } from './ffmpeg-media-transcoder.js';
 import {
   MediaToolsMissingError,
@@ -19,11 +27,15 @@ import {
 } from './media-transcoder.js';
 
 // These tests run the real ffmpeg and check its output with ffprobe (FFmpeg
-// must be installed; see docs/running-locally.md). Sources are served over
-// HTTP, as signed S3 URLs are in production.
+// must be installed; see dev/running-locally.md). The thumbnail reads its
+// source over HTTP, as a signed S3 URL is in production; transcodes read a
+// local file, as the downloaded copy is (harden-for-growth D3).
 const FFMPEG_PATH = process.env.FFMPEG_PATH ?? 'ffmpeg';
 const FFPROBE_PATH = process.env.FFPROBE_PATH ?? 'ffprobe';
 const execFileAsync = promisify(execFile);
+
+/** A fixture's local path, as a downloaded source would be. */
+const fixture = (name: string) => fileURLToPath(new URL(name, FIXTURES));
 
 const CLIP: MediaMetadata = {
   container: {
@@ -126,7 +138,7 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
     const out = join(dir, 'preview.mp4');
     const progress: number[] = [];
 
-    await transcoder.preview(`${baseUrl}/clip.mp4`, out, CLIP, {
+    await transcoder.preview(fixture('clip.mp4'), out, CLIP, {
       onProgress: (p) => progress.push(p),
     });
 
@@ -149,7 +161,7 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
   it('makes an AAC-only MP4 preview of tone.m4a', async () => {
     const out = join(dir, 'preview.mp4');
 
-    await transcoder.preview(`${baseUrl}/tone.m4a`, out, TONE);
+    await transcoder.preview(fixture('tone.m4a'), out, TONE);
 
     expect(await probeFormat(out)).toContain('mp4');
     expect(await probeStreams(out)).toMatchObject([
@@ -161,7 +173,7 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
     const progress: number[] = [];
 
     await transcoder.hlsRendition(
-      `${baseUrl}/clip.mp4`,
+      fixture('clip.mp4'),
       dir,
       rendition360,
       CLIP,
@@ -191,13 +203,9 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
     expect(progress.at(-1)).toBe(100);
   });
 
-  it('fails with a short retryable message, without the URL', async () => {
+  it('fails with a short retryable message, without the path', async () => {
     const err = await transcoder
-      .preview(
-        `${baseUrl}/not-media.mp4?X-Amz-Signature=secret`,
-        join(dir, 'p.mp4'),
-        CLIP,
-      )
+      .preview(fixture('not-media.mp4'), join(dir, 'p.mp4'), CLIP)
       .catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(Error);
@@ -211,9 +219,30 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
     ).rejects.toThrow(THUMBNAIL_FAILED_MESSAGE);
   });
 
-  it('refuses protocols outside the whitelist, such as local files', async () => {
+  it('reads only local files when transcoding, never URLs', async () => {
     await expect(
-      transcoder.preview('file:///etc/hosts', join(dir, 'p.mp4'), CLIP),
+      transcoder.preview(`${baseUrl}/clip.mp4`, join(dir, 'p.mp4'), CLIP),
+    ).rejects.toThrow(TRANSCODE_FAILED_MESSAGE);
+  });
+
+  it('reads only URLs for the thumbnail, never local files', async () => {
+    await expect(
+      transcoder.thumbnail(fixture('clip.mp4'), join(dir, 't.jpg'), CLIP),
+    ).rejects.toThrow(THUMBNAIL_FAILED_MESSAGE);
+  });
+
+  it('reads the source only with the demuxer ffprobe found', async () => {
+    // An HLS playlist that ffmpeg would follow to another local file if it
+    // picked the demuxer itself.
+    await copyFile(fixture('clip.mp4'), join(dir, 'other.mp4'));
+    const playlist = join(dir, 'source.m3u8');
+    await writeFile(
+      playlist,
+      '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nother.mp4\n#EXT-X-ENDLIST\n',
+    );
+
+    await expect(
+      transcoder.preview(playlist, join(dir, 'p.mp4'), CLIP),
     ).rejects.toThrow(TRANSCODE_FAILED_MESSAGE);
   });
 
@@ -221,7 +250,7 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
     const missing = createTranscoder('ffmpeg-that-does-not-exist');
 
     await expect(
-      missing.preview(`${baseUrl}/clip.mp4`, join(dir, 'p.mp4'), CLIP),
+      missing.preview(fixture('clip.mp4'), join(dir, 'p.mp4'), CLIP),
     ).rejects.toBeInstanceOf(MediaToolsMissingError);
     await expect(missing.onApplicationBootstrap()).rejects.toThrow(
       /ffmpeg not found/,

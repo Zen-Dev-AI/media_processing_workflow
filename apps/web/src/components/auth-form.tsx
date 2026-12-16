@@ -17,6 +17,7 @@ import { Button } from '~/components/ui/button';
 import { Card, CardContent } from '~/components/ui/card';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
+import { devSignInDefaults } from '~/lib/dev-user';
 import { getErrorMessage } from '~/lib/helpers';
 
 const MODES = {
@@ -65,7 +66,9 @@ export function AuthForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const form = useForm({
-    defaultValues: { email: '', password: '' },
+    // Sign-in starts with the development user in dev builds; sign-up never.
+    defaultValues:
+      mode === 'signIn' ? devSignInDefaults() : { email: '', password: '' },
     validators: { onSubmit: copy.schema },
     onSubmit: async ({ value }) => {
       setSubmitError(null);

@@ -1,11 +1,15 @@
-import { Controller, Get, HttpCode, Post } from '@nestjs/common';
-import { SetAsideEventsResponseSchema } from '@repo/contracts/uploads';
-import { createZodDto, ZodSerializerDto } from 'nestjs-zod';
-import { SetAsideEventsService } from './set-aside-events.service.js';
-
-export class SetAsideEventsResponseDto extends createZodDto(
+import {
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  SerializeOptions,
+} from '@nestjs/common';
+import {
+  type SetAsideEventsResponse,
   SetAsideEventsResponseSchema,
-) {}
+} from '@repo/contracts/uploads';
+import { SetAsideEventsService } from './set-aside-events.service.js';
 
 /** Upload events set aside in the dead-letter queue (design D11). */
 @Controller('ingestion/set-aside-events')
@@ -13,8 +17,8 @@ export class SetAsideEventsController {
   constructor(private readonly service: SetAsideEventsService) {}
 
   @Get()
-  @ZodSerializerDto(SetAsideEventsResponseDto)
-  async list(): Promise<SetAsideEventsResponseDto> {
+  @SerializeOptions({ schema: SetAsideEventsResponseSchema })
+  async list(): Promise<SetAsideEventsResponse> {
     return this.service.list();
   }
 

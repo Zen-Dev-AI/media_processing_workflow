@@ -62,7 +62,7 @@ describe('authentication guard', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await testDb.reset();
-    list.mockResolvedValue({ jobs: [] });
+    list.mockResolvedValue({ jobs: [], nextCursor: null });
     create.mockResolvedValue({
       jobId: randomUUID(),
       upload: { url: 'https://ingest.example/upload', fields: {} },

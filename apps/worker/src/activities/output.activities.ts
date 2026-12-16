@@ -43,6 +43,7 @@ export const STORE_FAILED_MESSAGE = 'Could not store the output';
  * The output steps of processJob (add-processing-pipeline design D5). Each
  * attempt runs inside StepRecorder, works in its own temp folder (removed
  * afterwards, success or not), and uploads what FFmpeg made. Transcodes
+ * download the source into that folder first (harden-for-growth D3) and
  * heartbeat so Temporal notices a dead worker within the heartbeat timeout.
  */
 @Injectable()
@@ -82,10 +83,12 @@ export class OutputActivities implements OutputActivitiesApi {
       const progress = this.progressReporter(jobId, 'preview', ctx);
       await this.transcode(
         async () =>
-          this.transcoder.preview(await this.sourceUrl(jobId), file, metadata, {
-            onProgress: progress.report,
-            signal: ctx.cancellationSignal,
-          }),
+          this.transcoder.preview(
+            await this.download(jobId, dir, ctx),
+            file,
+            metadata,
+            { onProgress: progress.report, signal: ctx.cancellationSignal },
+          ),
         TRANSCODE_FAILED_MESSAGE,
       );
       await progress.flushed();
@@ -107,11 +110,14 @@ export class OutputActivities implements OutputActivitiesApi {
     const rendition = findRendition(renditionName);
     await this.inWorkDir(jobId, rendition.step, true, async (dir, ctx) => {
       const progress = this.progressReporter(jobId, rendition.step, ctx);
+      // Its own folder: only the rendition's files get stored.
+      const out = join(dir, 'hls');
+      await mkdir(out);
       await this.transcode(
         async () =>
           this.transcoder.hlsRendition(
-            await this.sourceUrl(jobId),
-            dir,
+            await this.download(jobId, dir, ctx),
+            out,
             rendition,
             metadata,
             { onProgress: progress.report, signal: ctx.cancellationSignal },
@@ -120,7 +126,7 @@ export class OutputActivities implements OutputActivitiesApi {
       );
       await progress.flushed();
       await this.store(() =>
-        this.storage.putHlsRendition(jobId, rendition.name, dir),
+        this.storage.putHlsRendition(jobId, rendition.name, out),
       );
     });
   }
@@ -149,6 +155,32 @@ export class OutputActivities implements OutputActivitiesApi {
 
   private sourceUrl(jobId: string): Promise<string> {
     return this.storage.createReadUrl(jobId);
+  }
+
+  /**
+   * Downloads the source into the attempt's work folder and returns its
+   * path (harden-for-growth D3). Transcodes can run for up to an hour,
+   * longer than a signed URL is sure to work. Heartbeats while bytes
+   * arrive, so a stalled download is noticed like a stalled transcode.
+   */
+  private async download(
+    jobId: string,
+    dir: string,
+    ctx: Context,
+  ): Promise<string> {
+    const path = join(dir, 'source');
+    let lastHeartbeat = 0;
+    await this.storage.downloadSource(jobId, path, {
+      signal: ctx.cancellationSignal,
+      onData: () => {
+        const now = Date.now();
+        if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+          lastHeartbeat = now;
+          ctx.heartbeat();
+        }
+      },
+    });
+    return path;
   }
 
   /** Runs one attempt of a step in a fresh temp folder, removed afterwards. */
@@ -229,7 +261,8 @@ export class OutputActivities implements OutputActivitiesApi {
       ) {
         throw err;
       }
-      // Signing the source URL or an abort: keep internals out of the step.
+      // Signing or downloading the source, or an abort: keep internals out
+      // of the step.
       this.logger.warn(`Transcode failed: ${String(err)}`);
       throw new Error(failureMessage, { cause: err });
     }

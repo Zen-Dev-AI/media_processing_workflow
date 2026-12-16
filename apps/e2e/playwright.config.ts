@@ -55,6 +55,10 @@ export default defineConfig({
         // limit is raised; the per-account limit stays as in production, and
         // each test uses its own email.
         THROTTLE_LIMIT: '100000',
+        // No development user: the API reads apps/api/.env too, and tests
+        // start from a database without it (openspec add-dev-user D7).
+        DEV_USER_EMAIL: '',
+        DEV_USER_PASSWORD: '',
       },
     },
     {
@@ -88,6 +92,10 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         VITE_API_URL: API_URL,
+        // `vite dev` reads .env.development.local; tests start from an empty
+        // sign-in form (openspec add-dev-user D7).
+        VITE_DEV_USER_EMAIL: '',
+        VITE_DEV_USER_PASSWORD: '',
       },
     },
   ],

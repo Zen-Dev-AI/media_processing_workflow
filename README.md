@@ -20,10 +20,10 @@ pnpm dev
 
 ## Documentation
 
-See the [`docs/`](./docs/README.md) directory for full guides:
-
-- [Getting Started](./docs/getting-started.md)
-- [Running Locally](./docs/running-locally.md)
-- [Architecture](./docs/architecture.md)
-- [Adding a Feature](./docs/adding-a-feature.md)
-- [Testing](./docs/testing.md)
+- [`system-design/`](./system-design/README.md): how and why the system works, written to teach system design. It covers the business domain, architecture, data model, ingestion, workflow orchestration, consistency, live updates, media delivery, security, failure modes, scaling, and interview practice questions.
+- [`dev/`](./dev/README.md): working on the code.
+  - [Getting Started](./dev/getting-started.md)
+  - [Running Locally](./dev/running-locally.md)
+  - [Architecture](./dev/architecture.md)
+  - [Adding a Feature](./dev/adding-a-feature.md)
+  - [Testing](./dev/testing.md)

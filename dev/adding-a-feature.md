@@ -22,12 +22,11 @@ Build each feature as a vertical slice: contracts, database, API, web app, e2e t
 
 ## Step 3: Implement NestJS Module (`apps/api`)
 
-1. Create `apps/api/src/<entity>/dto/<entity>.dto.ts` wrapping your `@repo/contracts` schemas with `createZodDto()`.
-2. Create `<entity>.service.ts` injecting `@Inject(DRIZZLE_DB) private readonly db: Database` and serializing `Date` columns with `.toISOString()`.
-3. Create `<entity>.controller.ts` with `@ZodSerializerDto(...)` on each handler.
-4. Register `<Entity>Module` in `apps/api/src/app.module.ts`.
-5. Unit-test the service against PGlite (`createTestDb()` from `@repo/db/testing`), with a `<entity>.factory.ts` for test data.
-   - Reference: `apps/api/src/jobs/` (service, controller, DTO, factory and spec) and `apps/api/src/uploads/`.
+1. Create `<entity>.service.ts` injecting `@Inject(DRIZZLE_DB) private readonly db: Database` and serializing `Date` columns with `.toISOString()`. The service runs its own Drizzle queries; add a `<entity>.repository.ts` only when another service needs the same query or write (see "Data access" in `AGENTS.md`).
+2. Create `<entity>.controller.ts`. Give each `@Body`/`@Query` its contract schema (`@Body({ schema: CreateUploadRequestSchema }) body: CreateUploadRequest`) and each handler that returns JSON `@SerializeOptions({ schema: ... })`, typing it with the contract's inferred types. There are no DTO classes; `src/common/schemas-declared.spec.ts` fails if a `@Body`/`@Query` has no schema.
+3. Register `<Entity>Module` in `apps/api/src/app.module.ts`.
+4. Unit-test the service against PGlite (`createTestDb()` from `@repo/db/testing`), with a `<entity>.factory.ts` for test data.
+   - Reference: `apps/api/src/jobs/` (service, controller, factory and spec) and `apps/api/src/uploads/`.
 
 > **Reminder:** Always use `.js` extensions on relative imports in `apps/api`, and avoid `import type` for classes injected via NestJS constructor DI.
 

@@ -7,14 +7,20 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
+  SerializeOptions,
 } from '@nestjs/common';
 import type { CurrentUser as User } from '@repo/contracts/auth';
-import { ZodSerializerDto } from 'nestjs-zod';
 import {
-  JobDetailResponseDto,
-  JobListResponseDto,
-  ReviewRequestDto,
-} from './dto/job.dto.js';
+  type JobDetailResponse,
+  JobDetailResponseSchema,
+  type JobListQuery,
+  JobListQuerySchema,
+  type JobListResponse,
+  JobListResponseSchema,
+  type ReviewRequest,
+  ReviewRequestSchema,
+} from '@repo/contracts/jobs';
 import { HlsPlaylistsService } from './hls-playlists.service.js';
 import { JobsService } from './jobs.service.js';
 
@@ -29,15 +35,17 @@ export class JobsController {
   ) {}
 
   @Get()
-  @ZodSerializerDto(JobListResponseDto)
-  async list(): Promise<JobListResponseDto> {
-    return this.jobsService.list();
+  @SerializeOptions({ schema: JobListResponseSchema })
+  async list(
+    @Query({ schema: JobListQuerySchema }) query: JobListQuery,
+  ): Promise<JobListResponse> {
+    return this.jobsService.list(query);
   }
 
   // No ParseUUIDPipe: a malformed id gets 404 like an unknown one (D8).
   @Get(':id')
-  @ZodSerializerDto(JobDetailResponseDto)
-  async get(@Param('id') id: string): Promise<JobDetailResponseDto> {
+  @SerializeOptions({ schema: JobDetailResponseSchema })
+  async get(@Param('id') id: string): Promise<JobDetailResponse> {
     return this.jobsService.get(id);
   }
 
@@ -62,12 +70,12 @@ export class JobsController {
   /** Approve or reject a job's outputs (design D13). */
   @Post(':id/review')
   @HttpCode(200)
-  @ZodSerializerDto(JobDetailResponseDto)
+  @SerializeOptions({ schema: JobDetailResponseSchema })
   async review(
     @Param('id') id: string,
-    @Body() body: ReviewRequestDto,
+    @Body({ schema: ReviewRequestSchema }) body: ReviewRequest,
     @CurrentUser() user: User,
-  ): Promise<JobDetailResponseDto> {
+  ): Promise<JobDetailResponse> {
     return this.jobsService.review(id, body, user.id);
   }
 }

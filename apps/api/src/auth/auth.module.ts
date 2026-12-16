@@ -9,6 +9,7 @@ import cookieParser from 'cookie-parser';
 import type { EnvConfig } from '../config/env.schema.js';
 import './auth-types.js';
 import { AuthController } from './auth.controller.js';
+import { DevUserSeeder } from './dev-user.seeder.js';
 import { DrizzleRefreshTokenStore } from './drizzle-refresh-token.store.js';
 import { JwtAuthProvider } from './jwt-auth.provider.js';
 import { RefreshCookie } from './refresh-cookie.js';
@@ -45,6 +46,7 @@ import { UsersRepository } from './users.repository.js';
     DrizzleRefreshTokenStore,
     JwtAuthProvider,
     RefreshCookie,
+    DevUserSeeder,
   ],
   exports: [UsersRepository],
 })

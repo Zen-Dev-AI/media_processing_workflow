@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { JobStatus } from '@repo/contracts/jobs';
 import { STEP_NAMES, type StepName } from '@repo/contracts/steps';
 import { and, type Database, eq, inArray, jobs, jobSteps, sql } from '@repo/db';
 import { DRIZZLE_DB } from '../db/database.module.js';
@@ -19,8 +20,8 @@ export class JobStatusActivities implements JobStatusActivitiesApi {
 
   constructor(@Inject(DRIZZLE_DB) private readonly db: Database) {}
 
-  async markRunning(jobId: string): Promise<void> {
-    const rows = await this.db.transaction(async (tx) => {
+  async markRunning(jobId: string): Promise<JobStatus | null> {
+    const { rows, status } = await this.db.transaction(async (tx) => {
       const updated = await tx
         .update(jobs)
         .set({
@@ -42,9 +43,11 @@ export class JobStatusActivities implements JobStatusActivitiesApi {
           .values(STEP_NAMES.map((name) => ({ jobId, name })))
           .onConflictDoNothing();
       }
-      return updated.length;
+      return { rows: updated.length, status: job?.status ?? null };
     });
     this.logOutcome('running', jobId, rows);
+    // The workflow stops when this is not `running` (stop-run-for-ended-job D1).
+    return status;
   }
 
   async markFailed(jobId: string, errorMessage: string): Promise<void> {

@@ -1,15 +1,17 @@
 // The activity surface the workflow sees. Plain TypeScript with no Nest or
 // database imports: workflows import this file as a type only (design D6).
-import type { ReviewDecision } from '@repo/contracts/jobs';
+import type { JobStatus, ReviewDecision } from '@repo/contracts/jobs';
 import type { StepName } from '@repo/contracts/steps';
 import type { MediaMetadata } from '@repo/contracts/uploads';
 
 export interface JobStatusActivitiesApi {
   /**
    * queued -> running, and creates the job's step records as `pending` in
-   * the same transaction. Safe to repeat.
+   * the same transaction. Safe to repeat. Returns the job's status after the
+   * update (`running`, or the final status that stopped it), or `null` when
+   * there is no such job (stop-run-for-ended-job D1).
    */
-  markRunning(jobId: string): Promise<void>;
+  markRunning(jobId: string): Promise<JobStatus | null>;
   /**
    * queued | running | awaiting_review -> failed. No-op if the job is
    * already final.

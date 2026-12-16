@@ -24,10 +24,11 @@ const HLS_SEGMENT_SECONDS = 6;
 const STDERR_TAIL_LINES = 15;
 
 /**
- * Makes outputs by running FFmpeg on a signed URL of the source
- * (add-processing-pipeline design D5). Nothing is downloaded first: FFmpeg
- * streams the input over HTTPS and writes to a local file or folder, which
- * the activity then uploads.
+ * Makes outputs by running FFmpeg (add-processing-pipeline design D5). The
+ * thumbnail reads a short-lived signed URL of the source; transcodes read a
+ * local copy the activity downloaded first, since they can outlast any
+ * signed URL (harden-for-growth D3). Outputs go to a local file or folder,
+ * which the activity then uploads.
  */
 @Injectable()
 export class FfmpegMediaTranscoder
@@ -66,7 +67,7 @@ export class FfmpegMediaTranscoder
     const at = (metadata.container.durationSeconds ?? 0) * 0.1;
     await this.run(
       [
-        ...inputArgs(sourceUrl, at),
+        ...urlInputArgs(sourceUrl, metadata, at),
         '-map',
         '0:V:0',
         '-frames:v',
@@ -84,7 +85,7 @@ export class FfmpegMediaTranscoder
   }
 
   async preview(
-    sourceUrl: string,
+    sourceFile: string,
     outFile: string,
     metadata: MediaMetadata,
     options: TranscodeOptions = {},
@@ -111,7 +112,7 @@ export class FfmpegMediaTranscoder
       : ['-vn', '-map', '0:a:0', ...audio];
     await this.run(
       [
-        ...inputArgs(sourceUrl),
+        ...fileInputArgs(sourceFile, metadata),
         ...args,
         '-movflags',
         '+faststart',
@@ -125,7 +126,7 @@ export class FfmpegMediaTranscoder
   }
 
   async hlsRendition(
-    sourceUrl: string,
+    sourceFile: string,
     outDir: string,
     rendition: HlsRendition,
     metadata: MediaMetadata,
@@ -134,7 +135,7 @@ export class FfmpegMediaTranscoder
     const bitrate = rendition.videoBitrate;
     await this.run(
       [
-        ...inputArgs(sourceUrl),
+        ...fileInputArgs(sourceFile, metadata),
         '-map',
         '0:V:0',
         '-map',
@@ -244,20 +245,46 @@ export class FfmpegMediaTranscoder
   }
 }
 
-/** Shared input options: quiet, overwrite, and HTTP(S) input only. */
-function inputArgs(sourceUrl: string, seekSeconds?: number): string[] {
+/**
+ * Input options: quiet, overwrite, only the given protocols, and only the
+ * demuxer ffprobe found. A crafted file (e.g. a playlist or concat list)
+ * must not make ffmpeg open other files or URLs, so both the protocol and
+ * the format are pinned. They apply to the input only.
+ */
+function inputArgs(
+  source: string,
+  metadata: MediaMetadata,
+  protocols: string,
+  seekSeconds?: number,
+): string[] {
   return [
     '-v',
     'error',
     '-y',
-    // A crafted file (e.g. a playlist) must not make ffmpeg open local files
-    // or other protocols. Applies to the input only.
     '-protocol_whitelist',
-    'http,https,tcp,tls',
+    protocols,
+    // ffprobe's format name is the demuxer's own name, e.g.
+    // `mov,mp4,m4a,3gp,3g2,mj2`, which `-f` accepts as is.
+    '-f',
+    metadata.container.formatName,
     ...(seekSeconds ? ['-ss', seekSeconds.toFixed(3)] : []),
     '-i',
-    sourceUrl,
+    source,
   ];
+}
+
+/** A signed URL of the source, for short runs such as the thumbnail. */
+function urlInputArgs(
+  sourceUrl: string,
+  metadata: MediaMetadata,
+  seekSeconds?: number,
+): string[] {
+  return inputArgs(sourceUrl, metadata, 'http,https,tcp,tls', seekSeconds);
+}
+
+/** A local copy of the source, for transcodes (harden-for-growth D3). */
+function fileInputArgs(sourceFile: string, metadata: MediaMetadata): string[] {
+  return inputArgs(sourceFile, metadata, 'file');
 }
 
 function progressArgs(): string[] {

@@ -16,7 +16,8 @@ All workspaces use ESM (`"type": "module"`) and link internal packages via pnpm'
 │   ├── db/                  # @repo/db — Drizzle ORM schema, client, migrations
 │   └── typescript-config/   # @repo/typescript-config — Shared tsconfig presets
 ├── infra/                   # @repo/infra — AWS CDK app: S3, SQS and app roles per stage (dev, e2e)
-├── docs/                    # Project documentation
+├── dev/                     # Developer docs: setup, running, testing, conventions
+├── system-design/           # System design docs: domain, data flows, tradeoffs
 ├── test-fixtures/media/     # Tiny generated media files for worker tests and e2e
 ├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server
 ├── pnpm-workspace.yaml      # pnpm workspace & native addon build allowlist
@@ -102,6 +103,8 @@ Jobs are not created by an API call. A browser uploads a file straight to object
 
    worker activities  --guarded UPDATEs-->  Postgres "jobs"  <--  api GET /jobs  <--  browser (polls every 2 s)
 ```
+
+Activities and API services run their own Drizzle queries; a guarded write has one owner, and a write that both apps need belongs in a shared package (see "Data access" in `AGENTS.md`).
 
 - **At-least-once delivery.** SQS can deliver an event more than once, so creating a job is idempotent (the job id comes from the object key), and Temporal rejects a second run with the same workflow ID.
 - **Retries go through the queue.** If the workflow cannot be started, the consumer leaves the message on the queue; SQS delivers it again after the visibility timeout. After `INGESTION_MAX_START_ATTEMPTS` deliveries the job is marked `failed` (`Could not start processing`).
@@ -338,9 +341,9 @@ Defined in `turbo.json`:
 
 1. **Define once** in `@repo/contracts` (e.g. `packages/contracts/src/jobs.ts`).
 2. **Backend validation & serialization (`@repo/api`)**:
-   - Wrap schemas using `createZodDto()` from `nestjs-zod`.
-   - `ZodValidationPipe` and `ZodSerializerInterceptor` are registered globally in `AppModule`.
-   - Route handlers decorated with `@ZodSerializerDto(...)` enforce response shapes at runtime.
+   - NestJS 12's built-in `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` are registered globally in `AppModule`; Zod 4 schemas are Standard Schemas, so no adapter library is needed.
+   - Handlers pass the contract schema to `@Body({ schema })` / `@Query({ schema })` and declare `@SerializeOptions({ schema })`, which strips undeclared fields and rejects a response that breaks its contract (500).
+   - A failed request schema throws a `BadRequestException` with one `path: message` per issue; `AllExceptionsFilter` joins them with `; ` into the `ApiErrorResponse` `message`.
 3. **Frontend validation & typed HTTP (`@repo/web`)**:
    - `src/api/client.ts` exports one shared `ky` instance whose error hook surfaces the API's error `message`. Each `src/api/<entity>.ts` module parses responses against `@repo/contracts` schemas; request bodies are typed by the contracts and validated by the API.
    - TanStack Form consumes Zod v4 schemas directly via Standard Schema validation.

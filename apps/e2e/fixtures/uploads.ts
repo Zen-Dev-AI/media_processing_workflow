@@ -10,6 +10,7 @@ import {
   type Job,
   type JobDetail,
   JobDetailResponseSchema,
+  type JobListResponse,
   JobListResponseSchema,
   type JobStatus,
 } from '@repo/contracts/jobs';
@@ -111,10 +112,22 @@ export async function uploadFixture(
   return jobId;
 }
 
-export async function listJobs(request: APIRequestContext): Promise<Job[]> {
-  const res = await request.get(`${API_URL}/jobs`);
+/** One page of GET /jobs, parsed against the contract. */
+export async function listJobsPage(
+  request: APIRequestContext,
+  query: { limit?: number; cursor?: string } = {},
+): Promise<JobListResponse> {
+  const res = await request.get(`${API_URL}/jobs`, { params: query });
   expect(res.status()).toBe(200);
-  return JobListResponseSchema.parse(await res.json()).jobs;
+  return JobListResponseSchema.parse(await res.json());
+}
+
+/**
+ * The first page of GET /jobs. Each test starts with no jobs and makes a
+ * few, so the first page holds them all.
+ */
+export async function listJobs(request: APIRequestContext): Promise<Job[]> {
+  return (await listJobsPage(request)).jobs;
 }
 
 /**

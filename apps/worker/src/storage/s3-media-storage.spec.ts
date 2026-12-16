@@ -1,10 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import {
   CopyObjectCommand,
   PutObjectCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadObjectCommand,
   NoSuchKey,
   NotFound,
@@ -140,6 +142,64 @@ describe('S3MediaStorage.createReadUrl', () => {
       String(READ_URL_TTL_SECONDS),
     );
     expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
+  });
+});
+
+describe('S3MediaStorage.downloadSource', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 's3-media-storage-spec-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('streams the source key of the media bucket to the file, reporting each chunk', async () => {
+    const { storage, sent } = createStorage(() => ({
+      Body: Readable.from([Buffer.from('abc'), Buffer.from('de')]),
+    }));
+    const file = join(dir, 'source');
+    const chunks: number[] = [];
+
+    await storage.downloadSource(JOB_ID, file, {
+      onData: (bytes) => chunks.push(bytes),
+    });
+
+    expect(await readFile(file, 'utf8')).toBe('abcde');
+    expect(chunks).toEqual([3, 2]);
+    const [get] = sent as GetObjectCommand[];
+    expect(get).toBeInstanceOf(GetObjectCommand);
+    expect(get?.input).toEqual({ Bucket: 'media', Key: SOURCE_KEY });
+  });
+
+  it('rethrows a missing source so the activity is retried', async () => {
+    const { storage } = createStorage(() => {
+      throw noSuchKey();
+    });
+
+    await expect(
+      storage.downloadSource(JOB_ID, join(dir, 'source')),
+    ).rejects.toBeInstanceOf(NoSuchKey);
+  });
+
+  it('stops when the signal aborts mid-download', async () => {
+    const controller = new AbortController();
+    const { storage } = createStorage(() => ({
+      Body: new Readable({
+        read() {
+          this.push(Buffer.from('x'));
+          controller.abort();
+        },
+      }),
+    }));
+
+    await expect(
+      storage.downloadSource(JOB_ID, join(dir, 'source'), {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/abort/i);
   });
 });
 

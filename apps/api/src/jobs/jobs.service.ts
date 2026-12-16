@@ -7,13 +7,15 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type {
-  Job,
-  JobDetailResponse,
-  JobListResponse,
-  JobOutputs,
-  ReviewRequest,
-  Step,
+import {
+  type Job,
+  type JobDetailResponse,
+  JOB_LIST_DEFAULT_LIMIT,
+  type JobListQuery,
+  type JobListResponse,
+  type JobOutputs,
+  type ReviewRequest,
+  type Step,
 } from '@repo/contracts/jobs';
 import { STEP_NAMES, type StepName } from '@repo/contracts/steps';
 import { previewKey, thumbnailKey } from '@repo/contracts/uploads';
@@ -25,6 +27,7 @@ import {
   jobs,
   type JobStepRecord,
   jobSteps,
+  sql,
 } from '@repo/db';
 import { z } from 'zod';
 import { DRIZZLE_DB } from '../db/database.module.js';
@@ -61,12 +64,32 @@ export class JobsService {
     private readonly reviewer: JobReviewer,
   ) {}
 
-  async list(): Promise<JobListResponse> {
+  /**
+   * `GET /jobs`: one page, newest first (harden-for-growth D2). Keyset
+   * paging on (created_at, id): the cursor is the last job of the previous
+   * page, and its own timestamp is read in SQL, so microseconds never
+   * round-trip through a JavaScript Date. Reads one row more than the page
+   * to know whether another page follows.
+   */
+  async list(
+    query: JobListQuery = { limit: JOB_LIST_DEFAULT_LIMIT },
+  ): Promise<JobListResponse> {
+    const { limit, cursor } = query;
     const rows = await this.db
       .select()
       .from(jobs)
-      .orderBy(desc(jobs.createdAt), desc(jobs.id));
-    return { jobs: rows.map(toJob) };
+      .where(
+        cursor
+          ? sql`(${jobs.createdAt}, ${jobs.id}) < (select c.created_at, c.id from ${jobs} c where c.id = ${cursor})`
+          : undefined,
+      )
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(limit + 1);
+    const page = rows.slice(0, limit);
+    return {
+      jobs: page.map(toJob),
+      nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+    };
   }
 
   /** `GET /jobs/:id` (design D8). */

@@ -1,13 +1,13 @@
 import {
   isFinalJobStatus,
-  type Job,
   type JobDetail,
   JobDetailResponseSchema,
+  type JobListResponse,
   JobListResponseSchema,
   type JobStatus,
   type ReviewRequest,
 } from '@repo/contracts/jobs';
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { HTTPError } from 'ky';
 import { api } from './client';
 
@@ -28,21 +28,28 @@ export const jobKeys = {
   detail: (id: string) => [...jobKeys.all, 'detail', id] as const,
 };
 
-export async function listJobs(): Promise<Job[]> {
-  const data = await api.get('jobs').json();
-  return JobListResponseSchema.parse(data).jobs;
+/** One page of the jobs list, newest first (harden-for-growth D2). */
+export async function listJobs(cursor?: string): Promise<JobListResponse> {
+  const data = await api
+    .get('jobs', { searchParams: cursor ? { cursor } : undefined })
+    .json();
+  return JobListResponseSchema.parse(data);
 }
 
 /**
- * The jobs list refetches every 2 s unless the event stream is open (`live`).
- * Jobs can be created elsewhere at any time, so polling does not stop when
- * every listed job is final. TanStack Query pauses polling while the tab is
- * hidden.
+ * The jobs list, a page at a time; the page asks for more. It refetches
+ * every 2 s unless the event stream is open (`live`). A refetch reloads
+ * every loaded page in order, each from the fresh page before it, so the
+ * pages stay contiguous when new jobs arrive. Jobs can be created elsewhere
+ * at any time, so polling does not stop when every listed job is final.
+ * TanStack Query pauses polling while the tab is hidden.
  */
 export const jobsQueryOptions = (live: boolean) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: jobKeys.list(),
-    queryFn: listJobs,
+    queryFn: ({ pageParam }) => listJobs(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     refetchInterval: live ? false : JOBS_REFETCH_INTERVAL_MS,
   });
 

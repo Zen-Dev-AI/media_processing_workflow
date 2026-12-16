@@ -24,6 +24,6 @@ rules:
     - For any external service, name the interface, its AWS implementation, how unit tests fake it, and the IAM permissions each app role needs.
     - Describe failure modes - what is retried, what fails the job, and how the error reaches the UI.
   tasks:
-    - Follow the vertical slice order in docs/adding-a-feature.md (contracts, db, api/worker, web, e2e).
+    - Follow the vertical slice order in dev/adding-a-feature.md (contracts, db, api/worker, web, e2e).
     - Include unit tests for new services and activities, and Playwright coverage for new user flows.
     - End with the verification commands from AGENTS.md.

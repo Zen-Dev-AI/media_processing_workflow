@@ -54,6 +54,7 @@ function setup() {
   const storage = {
     promoteSource: vi.fn(async () => {}),
     createReadUrl: vi.fn(async () => READ_URL),
+    downloadSource: vi.fn(async () => {}),
     putOutputFile: vi.fn(async () => {}),
     putOutputText: vi.fn(async () => {}),
     putHlsRendition: vi.fn(async () => {}),
