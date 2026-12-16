@@ -110,13 +110,19 @@ When an app checks for a file under a prefix it may access and the file does not
 
 ### Requirement: Apps use temporary credentials
 
-The API and worker SHALL get AWS access by assuming their own role with temporary credentials derived from the developer's sign-in. No long-lived AWS access keys SHALL be stored in the repository or the apps' env files.
+The API and worker SHALL get AWS access by assuming their own role with temporary credentials derived from the developer's sign-in. This SHALL hold whether the apps run from source or as local containers. No long-lived AWS access keys SHALL be stored in the repository, the apps' env files, a container image or a container's environment.
 
 #### Scenario: Developer signed in
 
 - **GIVEN** the developer has signed in to AWS
 - **WHEN** the API and worker start
 - **THEN** each one uses its own role's temporary credentials
+
+#### Scenario: Apps running as containers
+
+- **GIVEN** the developer has signed in to AWS on the host
+- **WHEN** the API and worker start as local containers
+- **THEN** each one uses its own role's temporary credentials, derived from the host's sign-in, and the container's environment holds no AWS access key
 
 #### Scenario: Sign-in expired
 

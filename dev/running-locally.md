@@ -347,6 +347,31 @@ pnpm --filter @repo/api start
 pnpm --filter @repo/web start
 ```
 
+### Run the API and Worker as Containers
+
+The API and worker also build as container images: the same images a deployed stage runs (see `openspec/changes/containerize-apps/design.md`). Use this to check the images or to reproduce a deployed setup. `pnpm dev` stays the everyday workflow.
+
+The containers run against the same Postgres and Temporal containers and the same `dev` AWS stage. They read the apps' own `.env` files; compose only overrides the database and Temporal addresses (which differ inside the compose network) and the FFmpeg paths (the worker image has its own FFmpeg).
+
+```bash
+# 1. Stop pnpm dev first: the API container uses the same port, 3001.
+# 2. Sign in to AWS on the host, as for pnpm dev.
+aws sso login
+
+# 3. Build the images and start everything. A one-off `migrate` container
+#    applies pending migrations; the API starts only if it succeeds.
+docker compose --profile apps up --build
+
+# 4. In another terminal, start only the web app; it calls the API on :3001.
+pnpm --filter @repo/web dev
+```
+
+- **AWS access.** Your AWS config file and SSO sign-in cache (`~/.aws/config` and `~/.aws/sso/`, never `~/.aws/credentials`) are mounted read-only into both containers, and each app assumes its own role from your sign-in, as with `pnpm dev`. No AWS keys are passed in. The mount defaults to `~/.aws`; set `AWS_CONFIG_DIR` if yours is elsewhere. When the sign-in expires, run `aws sso login` again on the host.
+- **Plain `docker compose up`** (without `--profile apps`) still starts only Postgres and Temporal.
+- **Migrations on their own:** `docker compose --profile apps run --rm migrate`. Outside compose, the API image runs them with `node dist/migrate.js` and `DATABASE_URL` set. The API never migrates on startup.
+- **Stopping:** `docker compose --profile apps down` stops the app containers, Postgres and Temporal, and keeps their data volumes. The worker gets up to 60 seconds to finish an activity it is running.
+- **Building one image directly:** `docker build -f apps/api/Dockerfile -t media-api .` (or `apps/worker/Dockerfile`), from the repository root. `.dockerignore` keeps `.env` files, `node_modules` and build output out of the build.
+
 ---
 
 ## 4. Verifying Your Local Setup

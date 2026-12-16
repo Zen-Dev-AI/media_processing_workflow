@@ -56,6 +56,92 @@ services:
       timeout: 5s
       retries: 10
 
+  # --- The apps as containers (opt-in: `docker compose --profile apps up --build`) ---
+  # Same images as a deployed stage, run against the Postgres and Temporal above
+  # and the `dev` AWS stage. Settings come from the apps' own .env files; only
+  # the addresses that differ inside the compose network are overridden.
+  # See openspec/changes/containerize-apps/design.md (D6-D8) and
+  # dev/running-locally.md. Stop `pnpm dev`'s API first: both use port 3001.
+
+  # Applies pending migrations once, then exits; the API waits for it (D6).
+  migrate:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: media-api:local
+    command: ['node', 'dist/migrate.js']
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    profiles: [apps]
+    image: media-api:local
+    env_file: apps/api/.env
+    environment:
+      # Run as a deployed stage does: JSON logs (pino-pretty is a dev
+      # dependency, not in the image), and no development user, which the API
+      # refuses in production. Blank counts as unset (D7).
+      NODE_ENV: production
+      DEV_USER_EMAIL: ''
+      DEV_USER_PASSWORD: ''
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
+      TEMPORAL_ADDRESS: temporal:7233
+      API_PORT: '3001'
+    ports:
+      - '3001:3001'
+    volumes:
+      # The host's AWS SSO sign-in, read-only: the profiles and the cached SSO
+      # token, never ~/.aws/credentials. Each app assumes its own role from it,
+      # and no AWS keys enter the container (D8).
+      - ${AWS_CONFIG_DIR:-~/.aws}/config:/home/node/.aws/config:ro
+      - ${AWS_CONFIG_DIR:-~/.aws}/sso:/home/node/.aws/sso:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+    healthcheck:
+      # The slim image has no curl.
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3001/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    image: media-worker:local
+    env_file: apps/worker/.env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
+      TEMPORAL_ADDRESS: temporal:7233
+      # The image's own FFmpeg, whatever the .env file says for the host (D4).
+      FFPROBE_PATH: ffprobe
+      FFMPEG_PATH: ffmpeg
+    volumes:
+      - ${AWS_CONFIG_DIR:-~/.aws}/config:/home/node/.aws/config:ro
+      - ${AWS_CONFIG_DIR:-~/.aws}/sso:/home/node/.aws/sso:ro
+    # Time for a running activity to wind down after SIGTERM (D5).
+    stop_grace_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+
 volumes:
   pgdata:
   temporaldata:

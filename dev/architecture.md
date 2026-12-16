@@ -321,6 +321,15 @@ The workspace uses **TypeScript 7** (the native `tsc`). Since TypeScript 6, `@ty
 - `dev`: compiles once into `dist-dev/`, then runs `tsc --watch` and `node --watch dist-dev/main.js` in parallel. A source edit recompiles incrementally and restarts the server. Dev uses its own output folder so running `build` (which deletes `dist/`) never pulls files out from under a running dev server.
 - `start`: `node dist/main.js`.
 
+### Container images (`apps/api/Dockerfile`, `apps/worker/Dockerfile`)
+
+The API and worker also build as container images, which a deployed stage runs (`openspec/changes/containerize-apps/`). Both Dockerfiles build from the repository root in two stages:
+
+- **build:** install the whole workspace from the lockfile, `turbo build` the app and the packages it uses, then `pnpm deploy --prod` the one app. That copies `@repo/db` (with its SQL migrations) and `@repo/contracts` in as real folders, with production dependencies only. Each package's `files` field says what gets copied (`dist`, plus `drizzle` for `@repo/db`).
+- **runtime:** `node` on Debian slim (Alpine can't run Temporal's native module), the deployed app, `tini` as PID 1 so `SIGTERM` reaches Node and stray `ffmpeg` processes are reaped, running as the non-root `node` user. The worker image adds FFmpeg from Debian's packages.
+
+The API image also carries the one-off migration command, `node dist/migrate.js` (`src/migrate.ts`). Migrations run once per deploy, before the services update, never on API startup, because several API instances would race to apply them. `docker-compose.yml` runs the images locally under the `apps` profile; see [Running Locally](./running-locally.md).
+
 ### Web app (SPA mode)
 
 `apps/web` runs TanStack Start in SPA mode (`spa.enabled` in `apps/web/vite.config.ts`). Nothing is rendered on the server:

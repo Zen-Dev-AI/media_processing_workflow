@@ -1,0 +1,34 @@
+# Build context for apps/api/Dockerfile and apps/worker/Dockerfile (both built
+# from the repository root). See openspec/changes/containerize-apps/design.md (D3).
+
+# Secrets: no env file may reach an image, even by accident.
+**/.env
+**/.env.*
+!**/.env.example
+
+# Dependencies and build output: the image installs and builds its own.
+**/node_modules
+**/dist
+**/dist-dev
+**/.turbo
+**/.pnpm-store
+**/coverage
+**/*.log
+**/*.tsbuildinfo
+
+# CDK output (holds account ids and resource names).
+infra/cdk.out
+infra/cdk-outputs.json
+
+# Not needed to build the apps.
+.git
+.github
+.claude
+.agents
+test-fixtures
+apps/e2e/playwright-report
+apps/e2e/test-results
+openspec
+dev
+system-design
+**/*.md
