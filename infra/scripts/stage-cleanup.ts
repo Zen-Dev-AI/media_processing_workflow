@@ -17,40 +17,52 @@ import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { stackNameFor, type StageName } from '../lib/config/stages.js';
 
 /**
- * The log group prefix of a stage's helper Lambdas (bucket emptying, bucket
- * notifications). Lambda creates these groups itself on first run, so
- * CloudFormation never owns them and `cdk destroy` leaves them behind
- * (add-aws-dev-environment D5). The trailing dash keeps `dev` from matching
- * a stack such as `MediaIngestion-devx`.
+ * The log group prefixes `cdk destroy` can leave behind for a stage:
+ * - `/aws/lambda/<stack>-`: the helper Lambdas' own groups (bucket emptying,
+ *   bucket notifications). Lambda creates them on first run, so
+ *   CloudFormation never owns them (add-aws-dev-environment D5).
+ * - `<stack>-`: groups the stack does own, such as the web deploy's
+ *   `WebDeployLogs`. CloudFormation deletes it, but the deploy Lambda still
+ *   runs for the delete and Lambda creates the group again, so every destroy
+ *   left one behind (add-staging-stage, found applying 7.5).
+ *
+ * The trailing dash keeps `dev` from matching a stack such as
+ * `MediaIngestion-devx`. Cleanup runs only after the stack is gone, so
+ * nothing under these prefixes is still in use.
  */
-export function helperLogGroupPrefix(stage: StageName): string {
-  return `/aws/lambda/${stackNameFor(stage)}-`;
+export function leftoverLogGroupPrefixes(stage: StageName): string[] {
+  const stack = stackNameFor(stage);
+  return [`/aws/lambda/${stack}-`, `${stack}-`];
 }
 
-/** The log groups among `names` that belong to the stage's helper Lambdas. */
-export function helperLogGroupsOf(
+/** The log groups among `names` that a destroyed stage left behind. */
+export function leftoverLogGroupsOf(
   stage: StageName,
   names: readonly string[],
 ): string[] {
-  const prefix = helperLogGroupPrefix(stage);
-  return names.filter((name) => name.startsWith(prefix));
+  const prefixes = leftoverLogGroupPrefixes(stage);
+  return names.filter((name) =>
+    prefixes.some((prefix) => name.startsWith(prefix)),
+  );
 }
 
-/** Deletes the stage's helper Lambda log groups; returns their names. */
-export async function deleteHelperLogGroups(
+/** Deletes the log groups a destroyed stage left behind; returns their names. */
+export async function deleteLeftoverLogGroups(
   stage: StageName,
   logs = new CloudWatchLogsClient({}),
 ): Promise<string[]> {
   const names: string[] = [];
-  for await (const page of paginateDescribeLogGroups(
-    { client: logs },
-    { logGroupNamePrefix: helperLogGroupPrefix(stage) },
-  )) {
-    for (const group of page.logGroups ?? []) {
-      if (group.logGroupName) names.push(group.logGroupName);
+  for (const logGroupNamePrefix of leftoverLogGroupPrefixes(stage)) {
+    for await (const page of paginateDescribeLogGroups(
+      { client: logs },
+      { logGroupNamePrefix },
+    )) {
+      for (const group of page.logGroups ?? []) {
+        if (group.logGroupName) names.push(group.logGroupName);
+      }
     }
   }
-  const toDelete = helperLogGroupsOf(stage, names);
+  const toDelete = leftoverLogGroupsOf(stage, names);
   for (const logGroupName of toDelete) {
     await logs.send(new DeleteLogGroupCommand({ logGroupName }));
   }

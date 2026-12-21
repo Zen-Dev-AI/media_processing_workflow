@@ -32,7 +32,7 @@ import {
 import { INFRA_DIR, OUTPUTS_FILE, REPO_DIR } from './paths.js';
 import {
   currentEnvironment,
-  deleteHelperLogGroups,
+  deleteLeftoverLogGroups,
   garbageCollectArgs,
   secretExists,
 } from './stage-cleanup.js';
@@ -172,15 +172,15 @@ async function destroy(stage: StageName, cdkArgs: string[]): Promise<void> {
 
   // Cleanup never fails the destroy: the stack is already gone.
   try {
-    const deleted = await deleteHelperLogGroups(stage);
+    const deleted = await deleteLeftoverLogGroups(stage);
     console.log(
       deleted.length === 0
-        ? 'No helper Lambda log groups to delete.'
-        : `Deleted ${deleted.length} helper Lambda log group(s):\n  ${deleted.join('\n  ')}`,
+        ? 'No leftover log groups to delete.'
+        : `Deleted ${deleted.length} leftover log group(s):\n  ${deleted.join('\n  ')}`,
     );
   } catch (error) {
     console.warn(
-      `Warning: could not delete the helper Lambda log groups: ${(error as Error).message}`,
+      `Warning: could not delete the leftover log groups: ${(error as Error).message}`,
     );
   }
   try {

@@ -1,7 +1,7 @@
 import {
   garbageCollectArgs,
-  helperLogGroupPrefix,
-  helperLogGroupsOf,
+  leftoverLogGroupPrefixes,
+  leftoverLogGroupsOf,
 } from '../../scripts/stage-cleanup.js';
 
 const GROUPS = [
@@ -12,26 +12,35 @@ const GROUPS = [
   '/aws/lambda/MediaIngestion-devx-Something-mno',
   '/aws/lambda/BasicApp-dev-Handler-pqr',
   '/ecs/MediaIngestion-dev',
+  'MediaIngestion-staging-WebDeployLogs767EBE05-7mTuCkk4ynPo',
+  'MediaIngestion-stagingx-WebDeployLogs-abc',
 ];
 
-describe('helperLogGroupsOf (add-staging-stage D10)', () => {
-  it("selects only the stage's own helper Lambda log groups", () => {
-    expect(helperLogGroupsOf('dev', GROUPS)).toEqual([
+describe('leftoverLogGroupsOf (add-staging-stage D10)', () => {
+  it("selects only the stage's own leftover log groups", () => {
+    expect(leftoverLogGroupsOf('dev', GROUPS)).toEqual([
       '/aws/lambda/MediaIngestion-dev-CustomS3AutoDeleteObjectsCustomResour-abc',
       '/aws/lambda/MediaIngestion-dev-BucketNotificationsHandler050a0587b-def',
     ]);
-    expect(helperLogGroupsOf('e2e', GROUPS)).toEqual([
+    expect(leftoverLogGroupsOf('e2e', GROUPS)).toEqual([
       '/aws/lambda/MediaIngestion-e2e-CustomS3AutoDeleteObjectsCustomResour-ghi',
     ]);
-    expect(helperLogGroupsOf('staging', GROUPS)).toEqual([
+    expect(leftoverLogGroupsOf('staging', GROUPS)).toEqual([
       '/aws/lambda/MediaIngestion-staging-CustomCDKBucketDeployment8693BB6-jkl',
+      'MediaIngestion-staging-WebDeployLogs767EBE05-7mTuCkk4ynPo',
     ]);
   });
 
   it('never matches a stack whose name only starts like the stage', () => {
-    expect(helperLogGroupPrefix('dev')).toBe('/aws/lambda/MediaIngestion-dev-');
-    expect(helperLogGroupsOf('dev', GROUPS)).not.toContain(
+    expect(leftoverLogGroupPrefixes('dev')).toEqual([
+      '/aws/lambda/MediaIngestion-dev-',
+      'MediaIngestion-dev-',
+    ]);
+    expect(leftoverLogGroupsOf('dev', GROUPS)).not.toContain(
       '/aws/lambda/MediaIngestion-devx-Something-mno',
+    );
+    expect(leftoverLogGroupsOf('staging', GROUPS)).not.toContain(
+      'MediaIngestion-stagingx-WebDeployLogs-abc',
     );
   });
 });

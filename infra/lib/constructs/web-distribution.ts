@@ -112,7 +112,8 @@ export class WebDistribution extends Construct {
       distribution: this.distribution,
       distributionPaths: ['/*'],
       memoryLimit: 512,
-      // Owned by the stack, so destroying the stage removes it.
+      // Owned by the stack, but the deploy Lambda's delete run recreates it
+      // after CloudFormation removes it; `pnpm infra:destroy` deletes it.
       logGroup: new LogGroup(this, 'DeployLogs', {
         retention: RetentionDays.ONE_WEEK,
         removalPolicy: RemovalPolicy.DESTROY,
