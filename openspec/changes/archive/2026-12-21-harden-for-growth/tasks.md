@@ -28,7 +28,7 @@ Vertical slice order: contracts, db, worker and API, web, e2e. Only the e2e run 
 ## 5. Docs and end to end
 
 - [x] 5.1 Update `system-design/`: the reconciler's rotation and index, list paging and its index, transcodes downloading the source and the pinned input, the trigger exception, and the disk needed per transcode.
-- [ ] 5.2 Run `pnpm test:e2e` with the `e2e` stage deployed, including the new `GET /jobs paging` test.
+- [x] 5.2 Run `pnpm test:e2e` with the `e2e` stage deployed, including the new `GET /jobs paging` test. Done 2026-12-18: 49/49 on the `e2e` stage at `87cc2a3` (add-staging-stage 7.2), which includes this change and the paging test.
 
 ## 6. Verification
 

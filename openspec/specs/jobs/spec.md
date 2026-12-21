@@ -100,7 +100,7 @@ The system SHALL process each job in exactly one workflow run, identified by the
 
 ### Requirement: List jobs
 
-The system SHALL return all jobs via `GET /jobs` to any signed-in user, newest first, each with its id, status, error message, `createdAt`, `updatedAt`, `startedAt` and `completedAt` timestamps (ISO 8601, or null when not yet set), its source file's original filename, size in bytes and content type, its media metadata summary (null until probed), and its review decision (null until reviewed). A request without a valid access token SHALL get `401 Unauthorized`.
+The system SHALL return jobs via `GET /jobs` to any signed-in user, newest first. Each job comes with its id, status, error message, `createdAt`, `updatedAt`, `startedAt` and `completedAt` timestamps (ISO 8601, or null when not yet set), its source file's original filename, size in bytes and content type, its media metadata summary (null until probed), and its review decision (null until reviewed). A request without a valid access token SHALL get `401 Unauthorized`.
 
 #### Scenario: Jobs listed newest first
 
@@ -117,7 +117,7 @@ The system SHALL return all jobs via `GET /jobs` to any signed-in user, newest f
 #### Scenario: No jobs
 
 - **WHEN** a signed-in client sends `GET /jobs` and no jobs exist
-- **THEN** the system responds `200 OK` with an empty list
+- **THEN** the system responds `200 OK` with an empty list and a `null` `nextCursor`
 
 #### Scenario: Every signed-in user sees every job
 
@@ -149,7 +149,7 @@ A job whose source file is not readable media, or contains neither a video nor a
 
 ### Requirement: Jobs page
 
-The web UI SHALL provide a jobs page, for signed-in users only, that lists jobs with their status, source filename, size and a short metadata summary (duration, video resolution, codecs) and, for failed jobs, their error message. Each listed job SHALL link to its job page. The page SHALL refresh job statuses automatically without a page reload and SHALL NOT offer controls to retry, cancel or change jobs. A signed-out visitor SHALL be sent to sign in.
+The web UI SHALL provide a jobs page, for signed-in users only, listing jobs newest first with their status, source filename, size, a short metadata summary (duration, video resolution, codecs) and, for failed jobs, their error message. Each job SHALL link to its job page, and the page SHALL offer to load more while older jobs remain. It SHALL refresh statuses without a reload and SHALL NOT offer controls to retry, cancel or change jobs. A signed-out visitor SHALL be sent to sign in.
 
 #### Scenario: Status updates appear without reload
 
@@ -185,6 +185,13 @@ The web UI SHALL provide a jobs page, for signed-in users only, that lists jobs 
 
 - **WHEN** a visitor who is not signed in opens the jobs page
 - **THEN** the sign-in page is shown instead of any job
+
+#### Scenario: Load more jobs
+
+- **GIVEN** more jobs exist than the first page holds
+- **WHEN** a signed-in user opens the jobs page and chooses to load more
+- **THEN** the next older jobs appear below the ones already shown
+- **AND** the offer to load more disappears once the oldest job is shown
 
 ### Requirement: Upload form
 
@@ -374,3 +381,37 @@ At least every 5 minutes, the system SHALL find jobs still `queued`, `running` o
 - **GIVEN** a `running` job whose processing run is still in progress
 - **WHEN** the reconciliation runs
 - **THEN** the job and its steps are unchanged
+
+### Requirement: Jobs are listed one page at a time
+
+`GET /jobs` SHALL return one page at a time: at most `limit` jobs (default 50, at most 100), continuing after the job named by `cursor`, with `nextCursor` to request the next page, or `null` on the last page. A request with an invalid `limit` or `cursor` SHALL get `400 Bad Request`.
+
+#### Scenario: Paging through jobs
+
+- **GIVEN** three jobs
+- **WHEN** a signed-in client sends `GET /jobs?limit=2`, then `GET /jobs?limit=2&cursor=<nextCursor>`
+- **THEN** the first response lists the two newest jobs with a `nextCursor`
+- **AND** the second lists the oldest job with a `null` `nextCursor`
+
+#### Scenario: A new job between pages
+
+- **GIVEN** a client has read the first page of jobs
+- **WHEN** a new job is created and the client requests the next page with its `nextCursor`
+- **THEN** the next page continues after the last job it already has, with no job repeated or skipped
+
+#### Scenario: Invalid page request
+
+- **WHEN** a signed-in client sends `GET /jobs?limit=0`, `GET /jobs?limit=101` or a `cursor` that is not a job id
+- **THEN** the system responds `400 Bad Request`
+
+### Requirement: Waiting jobs don't hold up reconciliation
+
+Jobs whose processing run is still going, however many there are and however long they wait, SHALL NOT delay the reconciliation of other jobs.
+
+#### Scenario: Many jobs waiting for review
+
+- **GIVEN** 150 jobs have been `awaiting_review` for a day
+- **AND** a `running` job whose processing run was terminated
+- **WHEN** at most 5 minutes have passed
+- **THEN** that job is `failed` with the error message `Processing ended unexpectedly`
+- **AND** the jobs waiting for review are unchanged
