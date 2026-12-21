@@ -27,9 +27,12 @@ RUN pnpm --filter=@repo/worker deploy --prod \
     --config.inject-workspace-packages=true /out
 
 FROM ${NODE_IMAGE} AS runtime
-# FFmpeg from Debian's packages (D4); tini as PID 1 (D5).
+# FFmpeg from Debian's packages (D4); tini as PID 1 (D5). ca-certificates:
+# the worker's Temporal connection is native (Rust) and trusts only the
+# system's root certificates, which the slim image lacks, so TLS to Temporal
+# Cloud fails with NativeCertsNotFound without them (add-staging-stage).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg tini \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg tini \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 WORKDIR /app
