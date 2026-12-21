@@ -9,6 +9,11 @@ import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 import { AuthModule } from './auth/auth.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import {
+  requestLogLevel,
+  serializeRequest,
+  serializeResponse,
+} from './common/logging/http-logging.js';
 import { type EnvConfig, validateEnv } from './config/env.schema.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -43,6 +48,10 @@ import { UploadsModule } from './uploads/uploads.module.js';
               res.setHeader('x-request-id', id);
               return id;
             },
+            // One short line per request: no headers, no successful health
+            // checks, and 4xx/5xx at warn/error (common/logging).
+            serializers: { req: serializeRequest, res: serializeResponse },
+            customLogLevel: requestLogLevel,
             redact: {
               paths: [
                 'req.headers.authorization',
