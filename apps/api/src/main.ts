@@ -5,6 +5,7 @@ import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import type { EnvConfig } from './config/env.schema.js';
 import { applyHttpSecurity } from './http-security.js';
+import { applyRoutePrefix } from './route-prefix.js';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -13,6 +14,7 @@ async function bootstrap(): Promise<void> {
 
   const configService = app.get<ConfigService<EnvConfig, true>>(ConfigService);
 
+  applyRoutePrefix(app, configService.get('API_BASE_PATH', { infer: true }));
   applyHttpSecurity(app, configService.get('CORS_ORIGIN', { infer: true }));
   app.enableShutdownHooks();
 

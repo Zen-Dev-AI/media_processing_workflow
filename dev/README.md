@@ -11,3 +11,5 @@ For why the system is built the way it is (the business domain, data flows, trad
 - [Architecture](./architecture.md) — Monorepo topology, dependency boundaries, TypeScript configs, ESM conventions, and Turborepo task graph.
 - [Adding a Feature](./adding-a-feature.md) — End-to-end guide to building a new vertical slice, with the jobs and uploads features as references (Zod contracts, Drizzle, NestJS, TanStack Query, TanStack Form, Playwright).
 - [Testing](./testing.md) — Vitest unit tests, Playwright E2E architecture, database fixtures, and local test execution.
+- [Temporal UI tour](./temporal-ui-tour.md) — reading the Temporal UI the way on-call does in production: finding a job, pending activities, workers and task queues, actions, metrics and alerts.
+- [UX walkthrough](./ux-walkthrough.md) — issues found walking through the app's flows, with their status.

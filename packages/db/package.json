@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "files": [
+    "dist",
+    "drizzle"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -18,10 +22,11 @@
     }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "lint": "oxlint --config ../../.oxlintrc.json --type-aware src",
     "typecheck": "tsc --noEmit",
-    "dev": "tsc --watch",
+    "test": "vitest run",
+    "dev": "tsc -p tsconfig.build.json --watch",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
@@ -37,7 +42,8 @@
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "drizzle-kit": "^0.31.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.2"
   },
   "peerDependencies": {
     "@electric-sql/pglite": "^0.6.2"

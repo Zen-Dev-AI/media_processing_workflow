@@ -3,8 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import type { EnvConfig } from '../config/env.schema.js';
 
-/** The token endpoints: the only paths the browser sends the cookie to. */
-export const REFRESH_COOKIE_PATH = '/auth/token';
+/**
+ * The token endpoints, under the API's route prefix: the only paths the
+ * browser sends the cookie to (add-staging-stage D8).
+ */
+export function refreshCookiePath(basePath: string): string {
+  return basePath === '' ? '/auth/token' : `/${basePath}/auth/token`;
+}
 
 const UNIT_SECONDS = { ms: 0.001, s: 1, m: 60, h: 3600, d: 86_400, w: 604_800 };
 
@@ -24,7 +29,8 @@ export function durationToSeconds(duration: string): number {
 
 /**
  * The refresh token cookie (add-authentication D4): HttpOnly, Secure,
- * SameSite=Strict, sent only to `/auth/token/*`, kept for REFRESH_TOKEN_TTL.
+ * SameSite=Strict, sent only to `[/<API_BASE_PATH>]/auth/token/*`, kept for
+ * REFRESH_TOKEN_TTL.
  *
  * The `__Secure-` prefix makes browsers refuse the cookie unless it was set
  * over HTTPS (or localhost) with `Secure`. With COOKIE_SECURE=false the
@@ -43,7 +49,7 @@ export class RefreshCookie {
       httpOnly: true,
       secure,
       sameSite: 'strict',
-      path: REFRESH_COOKIE_PATH,
+      path: refreshCookiePath(config.get('API_BASE_PATH', { infer: true })),
     };
     this.maxAgeMs =
       durationToSeconds(config.get('REFRESH_TOKEN_TTL', { infer: true })) *

@@ -19,6 +19,7 @@ import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter.js'
 import { validateEnv } from '../config/env.schema.js';
 import { DRIZZLE_DB } from '../db/database.module.js';
 import { applyHttpSecurity } from '../http-security.js';
+import { applyRoutePrefix } from '../route-prefix.js';
 import { ThrottlingModule } from '../throttling/throttling.module.js';
 import { AuthModule } from './auth.module.js';
 
@@ -108,6 +109,7 @@ export async function createAuthTestApp(
 
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication({ logger: false });
+  applyRoutePrefix(app, config.API_BASE_PATH);
   applyHttpSecurity(app, config.CORS_ORIGIN);
   await app.listen(0, '127.0.0.1');
   return { app, baseUrl: await app.getUrl() };

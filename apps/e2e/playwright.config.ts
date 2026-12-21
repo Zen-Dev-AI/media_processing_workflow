@@ -6,6 +6,8 @@ import {
   E2E_JWT_SECRET,
   loadE2eStage,
   TEST_DATABASE_URL,
+  TEMPORAL_ADDRESS,
+  TEMPORAL_NAMESPACE,
   TEST_TASK_QUEUE,
   WEB_PORT,
   WEB_URL,
@@ -19,6 +21,7 @@ const stage = loadE2eStage();
 export default defineConfig({
   testDir: './tests',
   globalSetup: './setup/global-setup.ts',
+  globalTeardown: './setup/global-teardown.ts',
   fullyParallel: false,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
@@ -46,6 +49,11 @@ export default defineConfig({
         API_PORT: String(API_PORT),
         DATABASE_URL: TEST_DATABASE_URL,
         CORS_ORIGIN: WEB_URL,
+        // The same server global teardown cleans, whatever the apps' .env
+        // files point at; the local dev server needs no API key.
+        TEMPORAL_ADDRESS,
+        TEMPORAL_NAMESPACE,
+        TEMPORAL_API_KEY: '',
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
         ...apiAwsEnv(stage),
         INGESTION_ENABLED: 'true',
@@ -74,6 +82,11 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         DATABASE_URL: TEST_DATABASE_URL,
+        // The same server global teardown cleans, whatever the apps' .env
+        // files point at; the local dev server needs no API key.
+        TEMPORAL_ADDRESS,
+        TEMPORAL_NAMESPACE,
+        TEMPORAL_API_KEY: '',
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
         ...workerAwsEnv(stage),
         FFPROBE_PATH: process.env.FFPROBE_PATH ?? 'ffprobe',

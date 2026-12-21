@@ -2,7 +2,11 @@ import { Template } from 'aws-cdk-lib/assertions';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { Queue } from 'aws-cdk-lib/aws-sqs';
 
-import { ApiRole, WorkerRole } from '../lib/constructs/app-roles.js';
+import {
+  ApiRole,
+  type AppRoleTrust,
+  WorkerRole,
+} from '../lib/constructs/app-roles.js';
 import { JOB_OUTPUTS_PATTERN } from '../lib/constructs/prefixes.js';
 import {
   arnOf,
@@ -12,19 +16,21 @@ import {
   testStack,
 } from './support/cdk.js';
 
-function synth() {
+function synth(trust: AppRoleTrust = 'account') {
   const stack = testStack();
   const ingestBucket = new Bucket(stack, 'IngestBucket');
   const mediaBucket = new Bucket(stack, 'MediaBucket');
   const ingestQueue = new Queue(stack, 'IngestQueue');
   const ingestDeadLetterQueue = new Queue(stack, 'IngestDlq');
   const apiRole = new ApiRole(stack, 'ApiRole', {
+    trust,
     ingestBucket,
     ingestQueue,
     ingestDeadLetterQueue,
     mediaBucket,
   });
   const workerRole = new WorkerRole(stack, 'WorkerRole', {
+    trust,
     ingestBucket,
     mediaBucket,
   });
@@ -201,6 +207,53 @@ describe.each(['apiRole', 'workerRole'] as const)('%s', (key) => {
         },
       ],
     });
+  });
+
+  it('can be assumed only by ECS tasks of this account in a deployed stage (add-staging-stage D5)', () => {
+    const roles = synth('ecs-tasks');
+
+    expect(
+      resourceOf(roles.template, roles[key]).Properties[
+        'AssumeRolePolicyDocument'
+      ],
+    ).toEqual({
+      Version: '2012-10-17',
+      Statement: [
+        {
+          Effect: 'Allow',
+          Action: 'sts:AssumeRole',
+          Principal: { Service: 'ecs-tasks.amazonaws.com' },
+          Condition: {
+            StringEquals: { 'aws:SourceAccount': { Ref: 'AWS::AccountId' } },
+            ArnLike: {
+              'aws:SourceArn': {
+                'Fn::Join': [
+                  '',
+                  [
+                    'arn:',
+                    { Ref: 'AWS::Partition' },
+                    ':ecs:',
+                    { Ref: 'AWS::Region' },
+                    ':',
+                    { Ref: 'AWS::AccountId' },
+                    ':*',
+                  ],
+                ],
+              },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it('gets the same permissions whoever it trusts', () => {
+    const local = synth('account');
+    const deployed = synth('ecs-tasks');
+
+    expect(
+      resourceOf(deployed.template, deployed[key]).Properties['Policies'],
+    ).toEqual(resourceOf(local.template, local[key]).Properties['Policies']);
   });
 
   it('gets no access beyond its inline policy', () => {

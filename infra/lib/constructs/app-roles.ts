@@ -1,9 +1,12 @@
+import { Stack } from 'aws-cdk-lib';
 import {
   AccountRootPrincipal,
   Effect,
+  type IPrincipal,
   PolicyDocument,
   PolicyStatement,
   Role,
+  ServicePrincipal,
 } from 'aws-cdk-lib/aws-iam';
 import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import type { IQueue } from 'aws-cdk-lib/aws-sqs';
@@ -20,11 +23,29 @@ import {
  * Statements are written out by hand (no grant helpers) so the exact access
  * is visible here and pinned by tests. See design.md D4.
  *
- * Trust: any identity in this account that IAM lets call sts:AssumeRole
- * (the developer's SSO role). A deployed stage swaps in ECS tasks.
+ * Trust (add-staging-stage D5): in a local stage, any identity in this
+ * account that IAM lets call sts:AssumeRole (the developer's SSO role); in a
+ * deployed stage, ECS tasks of this account. The permissions are the same.
  */
 
+/** Who may assume an app role. */
+export type AppRoleTrust = 'account' | 'ecs-tasks';
+
+function trustedPrincipal(scope: Construct, trust: AppRoleTrust): IPrincipal {
+  if (trust === 'account') {
+    return new AccountRootPrincipal();
+  }
+  // Only ECS tasks of this account, in this region: guards against another
+  // account's ECS using the role (confused deputy).
+  const { account, region, partition } = Stack.of(scope);
+  return new ServicePrincipal('ecs-tasks.amazonaws.com').withConditions({
+    StringEquals: { 'aws:SourceAccount': account },
+    ArnLike: { 'aws:SourceArn': `arn:${partition}:ecs:${region}:${account}:*` },
+  });
+}
+
 export interface ApiRoleProps {
+  readonly trust: AppRoleTrust;
   readonly ingestBucket: IBucket;
   readonly ingestQueue: IQueue;
   /** Where upload events go after failing on every attempt. */
@@ -35,7 +56,7 @@ export interface ApiRoleProps {
 export class ApiRole extends Role {
   constructor(scope: Construct, id: string, props: ApiRoleProps) {
     super(scope, id, {
-      assumedBy: new AccountRootPrincipal(),
+      assumedBy: trustedPrincipal(scope, props.trust),
       description:
         'Media API: sign uploads, receive upload events, read job outputs and redrive set-aside events',
       inlinePolicies: {
@@ -94,6 +115,7 @@ export class ApiRole extends Role {
 }
 
 export interface WorkerRoleProps {
+  readonly trust: AppRoleTrust;
   readonly ingestBucket: IBucket;
   readonly mediaBucket: IBucket;
 }
@@ -101,7 +123,7 @@ export interface WorkerRoleProps {
 export class WorkerRole extends Role {
   constructor(scope: Construct, id: string, props: WorkerRoleProps) {
     super(scope, id, {
-      assumedBy: new AccountRootPrincipal(),
+      assumedBy: trustedPrincipal(scope, props.trust),
       description: 'Media worker: move uploads into job storage and read them',
       inlinePolicies: {
         access: new PolicyDocument({

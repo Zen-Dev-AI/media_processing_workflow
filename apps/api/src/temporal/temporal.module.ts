@@ -2,6 +2,7 @@ import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client, Connection } from '@temporalio/client';
 import type { EnvConfig } from '../config/env.schema.js';
+import { temporalConnectionOptionsFrom } from './temporal-connection.js';
 
 export const TEMPORAL_CLIENT = Symbol('TEMPORAL_CLIENT');
 
@@ -18,9 +19,7 @@ export const TEMPORAL_CLIENT = Symbol('TEMPORAL_CLIENT');
       inject: [ConfigService],
       useFactory: (config: ConfigService<EnvConfig, true>): Client =>
         new Client({
-          connection: Connection.lazy({
-            address: config.get('TEMPORAL_ADDRESS', { infer: true }),
-          }),
+          connection: Connection.lazy(temporalConnectionOptionsFrom(config)),
           namespace: config.get('TEMPORAL_NAMESPACE', { infer: true }),
         }),
     },
