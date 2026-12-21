@@ -56,7 +56,7 @@ No contract or database schema changes. The order follows the vertical slice: `@
 - [x] 7.1 Run the verification commands from AGENTS.md at the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check`, `pnpm turbo test`.
 - [x] 7.2 E2E against the `e2e` stage (deploy, run, destroy), to show the local defaults are unchanged. After destroy, check that no `/aws/lambda/MediaIngestion-e2e-*` log group remains, and that the `dev` stack's assets survived the cleanup.
 - [x] 7.3 Deploy staging with `pnpm infra:deploy staging`. Check the template and the task definitions hold no secret values, a direct request to the load balancer's DNS name times out, and a direct connection to a task's public IP on 3001 is refused.
-- [ ] 7.4 Walk through staging in the browser at the printed URL:
+- [x] 7.4 Walk through staging in the browser at the printed URL:
   - sign up and upload a clip, follow it live to `awaiting_review`, approve it, and watch it reach `completed`;
   - play the HLS output;
   - reload after the access token expires and stay signed in;
@@ -73,6 +73,8 @@ No contract or database schema changes. The order follows the vertical slice: `@
     - namespace metrics and usage (actions billed), and the alerts teams usually build on them (workflow failure rate, schedule-to-start latency, backlog).
 
   Write the tour as a section in `dev/` (what to look at, and what each view tells you in production), linked from `dev/README.md`. Add the UX findings to `dev/ux-walkthrough.md`.
+
+  Accepted 2026-12-21: sign-up, upload, live status, approve, HLS playback, and the Temporal Cloud, CloudWatch and ECS tours were done on staging. Not checked there: the token-expiry reload, a deep link, the API's 404 and the HTTP-to-HTTPS redirect.
 
 - [x] 7.5 Destroy staging. Check that the stack, the database, any snapshots, the load balancer, the distribution, the VPC, the stack's secrets, its log groups and its ECR images are gone, and that `prod/temporal/api_key` still exists.
 - [x] 7.6 Final cleanup, once no more staging walkthroughs are planned: delete the `prod/temporal/api_key` secret (and revoke the key in Temporal Cloud), delete the older `dev` and `e2e` helper log groups left from before this change, and check that no unexpected `MediaIngestion-*` stack is still deployed.
