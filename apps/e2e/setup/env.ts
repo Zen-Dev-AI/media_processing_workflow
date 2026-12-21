@@ -20,6 +20,17 @@ export const TEST_DATABASE_URL =
 export const TEST_TASK_QUEUE =
   process.env.E2E_TEMPORAL_TASK_QUEUE ?? 'media-processing-e2e';
 
+/** The Temporal server the suite's worker uses: the local dev server. */
+export const TEMPORAL_ADDRESS =
+  process.env.E2E_TEMPORAL_ADDRESS ?? 'localhost:7233';
+export const TEMPORAL_NAMESPACE = 'default';
+
+/**
+ * The suite worker's reconcile Schedule. Mirrors `reconcileScheduleId` in
+ * `apps/worker/src/reconcile/reconcile-schedule.ts`.
+ */
+export const TEST_RECONCILE_SCHEDULE_ID = `reconcile-jobs-${TEST_TASK_QUEUE}`;
+
 /**
  * Signing key for the suite's API. A fixed test value: it signs only tokens
  * for throwaway users in the test database.
