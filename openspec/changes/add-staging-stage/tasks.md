@@ -55,7 +55,7 @@ No contract or database schema changes. The order follows the vertical slice: `@
 
 - [x] 7.1 Run the verification commands from AGENTS.md at the repository root: `pnpm turbo build`, `pnpm turbo typecheck`, `pnpm turbo lint`, `pnpm turbo format:check`, `pnpm turbo test`.
 - [x] 7.2 E2E against the `e2e` stage (deploy, run, destroy), to show the local defaults are unchanged. After destroy, check that no `/aws/lambda/MediaIngestion-e2e-*` log group remains, and that the `dev` stack's assets survived the cleanup.
-- [ ] 7.3 Deploy staging with `pnpm infra:deploy staging`. Check the template and the task definitions hold no secret values, a direct request to the load balancer's DNS name times out, and a direct connection to a task's public IP on 3001 is refused.
+- [x] 7.3 Deploy staging with `pnpm infra:deploy staging`. Check the template and the task definitions hold no secret values, a direct request to the load balancer's DNS name times out, and a direct connection to a task's public IP on 3001 is refused.
 - [ ] 7.4 Walk through staging in the browser at the printed URL:
   - sign up and upload a clip, follow it live to `awaiting_review`, approve it, and watch it reach `completed`;
   - play the HLS output;
@@ -74,9 +74,9 @@ No contract or database schema changes. The order follows the vertical slice: `@
 
   Write the tour as a section in `dev/` (what to look at, and what each view tells you in production), linked from `dev/README.md`. Add the UX findings to `dev/ux-walkthrough.md`.
 
-- [ ] 7.5 Destroy staging. Check that the stack, the database, any snapshots, the load balancer, the distribution, the VPC, the stack's secrets, its log groups and its ECR images are gone, and that `prod/temporal/api_key` still exists.
-- [ ] 7.6 Final cleanup, once no more staging walkthroughs are planned: delete the `prod/temporal/api_key` secret (and revoke the key in Temporal Cloud), delete the older `dev` and `e2e` helper log groups left from before this change, and check that no unexpected `MediaIngestion-*` stack is still deployed.
-- [ ] 7.7 `openspec validate add-staging-stage --strict`.
+- [x] 7.5 Destroy staging. Check that the stack, the database, any snapshots, the load balancer, the distribution, the VPC, the stack's secrets, its log groups and its ECR images are gone, and that `prod/temporal/api_key` still exists.
+- [x] 7.6 Final cleanup, once no more staging walkthroughs are planned: delete the `prod/temporal/api_key` secret (and revoke the key in Temporal Cloud), delete the older `dev` and `e2e` helper log groups left from before this change, and check that no unexpected `MediaIngestion-*` stack is still deployed.
+- [x] 7.7 `openspec validate add-staging-stage --strict`.
 
 ## Workflow follow-up
 
