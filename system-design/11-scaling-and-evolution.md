@@ -29,6 +29,7 @@ Each job needs minutes of CPU. At `TRANSCODE_CONCURRENCY=2`, one worker finishes
 - **Right-size the box.** `TRANSCODE_CONCURRENCY` should roughly equal the vCPUs divided by the threads each ffmpeg uses. Compute-optimized instances, or Spot capacity, because a lost transcode is just retried.
 - **Split by rendition.** Already done: the three renditions and the preview are separate activities, so one job spreads across several workers in parallel.
 - **Segment-level parallelism.** For long videos, split the source into chunks, transcode chunks on many workers, then concatenate. That is a bigger change (a child workflow per chunk, plus an assembly step), and it pays off only for long sources.
+- **Managed analysis** is already in: captions run in Amazon Transcribe behind the `SpeechTranscriber` interface, and the wait for its event is reusable for other services (_add-captions D2_).
 - **Managed transcoding** (AWS Elemental MediaConvert). Rejected for learning reasons and per-minute cost, but the `MediaTranscoder` interface is the seam where it would land (_pipeline D5_).
 - **GPU encoding** (NVENC) trades quality per bit for much higher throughput.
 

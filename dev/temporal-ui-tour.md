@@ -19,8 +19,29 @@ This is the first screen on call.
 
 - **Filter by status.** `Running`, `Failed`, `Timed out`, `Terminated`, `Completed`. In production, people check "anything Failed in the last hour?" and "is Running growing faster than usual?". A pile of Running workflows that never finish is the classic sign of a stuck dependency.
 - **Filter by type and ID.** `WorkflowType = "processJob"` separates jobs from the reconciler. An exact Workflow ID finds one customer's job.
-- **Search attributes.** Teams add custom ones (customer ID, tenant, plan) so support can find "all jobs for customer X". This project doesn't set any yet, which is a candidate follow-up.
+- **Search attributes.** Teams add custom ones (customer ID, tenant, plan) so support can find "all jobs for customer X". This project indexes facts about the job: see [Find a job](#find-a-job).
 - **Saved views.** Teams keep views like "Failed processJob, last 24 h" so on-call starts from one click.
+
+### Find a job
+
+Every `processJob` run carries six search attributes. Paste a query into the Workflows list's filter:
+
+| Question                                                        | Query                                                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| What's waiting for review?                                      | `JobStatus = 'awaiting_review'`                                                               |
+| What's been waiting for over a day?                             | `JobStatus = 'awaiting_review' AND StartTime < '2026-12-22T00:00:00Z'` (use yesterday's date) |
+| Which jobs failed at the 720p rendition since a deploy?         | `FailedStep = 'hls_720p' AND CloseTime > '2026-12-23T09:00:00Z'`                              |
+| Which jobs failed after the file was read, or outside any step? | `JobStatus = 'failed' AND (FailedStep IS NULL OR FailedStep != 'probe')`                      |
+| Which sources were 1080p or taller?                             | `HasVideo = true AND SourceHeight >= 1080`                                                    |
+| Which were longer than 10 minutes?                              | `SourceDurationSeconds > 600`                                                                 |
+| What was rejected this week?                                    | `ReviewDecision = 'reject' AND CloseTime > '2026-12-21T00:00:00Z'`                            |
+
+To count instead of list: `temporal workflow count --query "JobStatus = 'failed'"`.
+
+- **Postgres is the record; these are an index.** Each one is written just after Postgres, so it can lag by a moment but never lead. If a run is terminated, no workflow code runs, so its `JobStatus` keeps its last value: check the run's own status too.
+- **`!=` skips runs where the attribute isn't set.** Add `IS NULL` to include them, as in the query above for failures outside any step.
+- **No personal data.** Attributes hold statuses, step names and media facts. The file name is the run's summary, which is shown but can't be searched.
+- **Older runs have none.** Runs started before the attributes were added finish without them.
 
 ## 2. One workflow: "where is this job, and why?"
 
@@ -29,9 +50,18 @@ Open a `processJob` run.
 - **Summary:** status, start and close time, task queue, and the run's input (the job ID and file key).
 - **Timeline and event history:** every step as an event, in order. `ActivityTaskScheduled` → `Started` → `Completed` shows each activity (`promoteSource`, `probeMedia`, the transcodes, `createThumbnail`, `writeHlsPlaylist`, the status updates) and its duration. The timeline view shows where the time went: here, almost all of it is the transcodes.
 - **Inputs and results:** each activity's arguments and return value. This is how you check what the code actually saw, without adding logs.
+- **Waiting for a service:** the `captions` step shows `Captions: start`, then a `TimerStarted` (the 10-minute fallback). When Transcribe finishes there's a `WorkflowExecutionSignaled` event named `analysisJobEnded`, the timer is cancelled and `Captions: store` runs. A `Captions: check` in the history means the event was late or lost.
 - **The review gate:** the workflow waits in `condition()` until the `submitReview` update arrives. In the history that's a gap after the `awaiting_review` status update, then a `WorkflowExecutionUpdateAccepted` event when someone approves or rejects in the web app.
 
 In production, this view answers "the customer says their job is stuck: where?" in seconds, which is a big part of why teams adopt Temporal.
+
+### Debugging a job, step by step
+
+1. **Find it.** `FailedStep = 'hls_720p'` for a pattern, or paste the job's ID for one job. The list shows whether it's one file or many.
+2. **Read the header.** The summary is the file name, and the details give the job's ID, size and type. **Current details** say what the run is doing or how it ended: `Processing`, `Waiting for review since 2026-12-23 19:26 UTC`, `Failed at HLS 720p`. A worker must be running to show them.
+3. **Read the timeline.** Each activity is labelled in the web app's words (`Read metadata`, `HLS 720p`, `Record failed: HLS 720p`), so the two renditions can be told apart although both are `createHlsRendition`.
+4. **Open the red one.** Its failure's `type` and `message` say whether it's a bad file (`UnsupportedMedia`) or ours, and the attempt number says whether retries were tried.
+5. **Compare with others.** Filter on what it has in common with other failures, such as `FailedStep = 'hls_720p' AND SourceHeight >= 2160`.
 
 ## 3. Pending activities: "what is it waiting on?"
 
@@ -87,6 +117,4 @@ Production teams restrict these with roles: most engineers get read-only access,
 
 ## What this project could add later
 
-- Search attributes (user ID, job status) so the Workflows list can filter by them.
 - Worker metrics exported to a dashboard, and alerts on the signals above.
-- Workflow and activity summaries (static details) so the timeline reads in business terms.

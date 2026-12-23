@@ -79,7 +79,14 @@ describe('IngestionService', () => {
 
     expect(result).toBe('done');
     expect(headUpload).toHaveBeenCalledWith(uploadKey(JOB_ID));
-    expect(start).toHaveBeenCalledWith({ jobId: JOB_ID });
+    expect(start).toHaveBeenCalledWith(
+      { jobId: JOB_ID },
+      {
+        filename: uploaded.originalFilename,
+        sizeBytes: uploaded.sizeBytes,
+        contentType: uploaded.contentType,
+      },
+    );
     expect(await getJob(testDb.db, JOB_ID)).toMatchObject({
       status: 'queued',
       sourceKey: sourceKey(JOB_ID),

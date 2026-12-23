@@ -38,6 +38,11 @@ export interface MediaStorage {
    * segment.
    */
   putHlsRendition(jobId: string, rendition: string, dir: string): Promise<void>;
+  /**
+   * Copies the WebVTT file an analysis service wrote to the job's captions
+   * output. `fromKey` must be under `jobs/<id>/analysis/`. Safe to repeat.
+   */
+  storeCaptions(jobId: string, fromKey: string): Promise<void>;
 }
 
 export interface DownloadOptions {
@@ -49,6 +54,8 @@ export interface DownloadOptions {
 
 export const HLS_PLAYLIST_CONTENT_TYPE = 'application/vnd.apple.mpegurl';
 export const HLS_SEGMENT_CONTENT_TYPE = 'video/mp2t';
+
+export const CAPTIONS_CONTENT_TYPE = 'text/vtt; charset=utf-8';
 
 export const SOURCE_MISSING_MESSAGE = 'Uploaded file is no longer available';
 

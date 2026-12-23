@@ -49,6 +49,8 @@ export interface AppServicesProps {
   readonly ingestQueueUrl: string;
   readonly ingestDlqUrl: string;
   readonly mediaBucketName: string;
+  readonly analysisEventsQueueUrl: string;
+  readonly analysisJobPrefix: string;
 }
 
 /**
@@ -233,6 +235,9 @@ export class AppServices extends Construct {
         AWS_REGION: region,
         INGEST_BUCKET: props.ingestBucketName,
         MEDIA_BUCKET: props.mediaBucketName,
+        CAPTIONS_ENABLED: 'true',
+        ANALYSIS_EVENTS_QUEUE_URL: props.analysisEventsQueueUrl,
+        ANALYSIS_JOB_PREFIX: props.analysisJobPrefix,
         ...temporalEnvironment,
         ...databaseEnvironment,
       },

@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
   type SubmitReviewInput,
   transcodeTaskQueue,
 } from '@repo/contracts/processing';
-import { STEP_NAMES } from '@repo/contracts/steps';
+import { STEP_LABELS, STEP_NAMES } from '@repo/contracts/steps';
 import type { MediaMetadata } from '@repo/contracts/uploads';
+import { JOB_SEARCH_ATTRIBUTES } from '@repo/contracts/workflow-attributes';
 import {
   WorkflowFailedError,
   type WorkflowHandle,
   WorkflowClient,
   WorkflowUpdateFailedError,
 } from '@temporalio/client';
-import { ApplicationFailure } from '@temporalio/common';
+import {
+  ApplicationFailure,
+  defaultPayloadConverter,
+} from '@temporalio/common';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
   bundleWorkflowCode,
@@ -53,6 +58,9 @@ const APPROVE: SubmitReviewInput = {
 
 const TASK_QUEUE = 'process-job-workflow-test';
 
+/** The server API's IndexedValueType numbers. */
+const INDEXED_VALUE_TYPES = { KEYWORD: 2, INT: 3, DOUBLE: 4, BOOL: 5 };
+
 type Mocks = { [K in keyof JobActivities]: Mock };
 
 /** A promise the test resolves itself. */
@@ -69,6 +77,15 @@ describe('processJob workflow', () => {
   beforeAll(async () => {
     Runtime.install({ logger: new DefaultLogger('ERROR') });
     env = await TestWorkflowEnvironment.createTimeSkipping();
+    await env.connection.operatorService.addSearchAttributes({
+      namespace: env.namespace,
+      searchAttributes: Object.fromEntries(
+        Object.values(JOB_SEARCH_ATTRIBUTES).map(({ name, type }) => [
+          name,
+          INDEXED_VALUE_TYPES[type],
+        ]),
+      ),
+    });
     bundle = await bundleWorkflowCode({
       workflowsPath: fileURLToPath(
         new URL('./process-job.workflow.ts', import.meta.url),
@@ -95,6 +112,10 @@ describe('processJob workflow', () => {
       createPreview: vi.fn(async () => {}),
       createHlsRendition: vi.fn(async () => {}),
       writeHlsPlaylist: vi.fn(async () => {}),
+      // Off unless a test is about captions.
+      startCaptions: vi.fn(async () => ({ disabled: true })),
+      checkCaptions: vi.fn(async () => ({ status: 'running' })),
+      finishCaptions: vi.fn(async () => {}),
       ...overrides,
     };
   }
@@ -564,4 +585,363 @@ describe('processJob workflow', () => {
     expect(activities.promoteSource).not.toHaveBeenCalled();
     expect(activities.markFailed).toHaveBeenCalledWith(jobId, 'Job not found');
   }, 60_000);
+
+  describe('captions', () => {
+    const NAME = 'MediaIngestion-test-captions-1';
+    const DONE = {
+      service: 'transcribe',
+      providerJobId: NAME,
+      status: 'completed',
+    };
+
+    /** Captions on: resolves `begun` once the transcription was started. */
+    function withCaptions(overrides: Partial<Mocks> = {}) {
+      const begun = deferred();
+      const reviewed = deferred();
+      const activities = mockActivities({
+        startCaptions: vi.fn(async () => {
+          begun.resolve();
+          return { disabled: false, providerJobId: NAME };
+        }),
+        markAwaitingReview: vi.fn(async () => reviewed.resolve()),
+        ...overrides,
+      });
+      return { activities, begun: begun.promise, reviewed: reviewed.promise };
+    }
+
+    async function approve({ handle, outcome }: Started) {
+      await handle.executeUpdate('submitReview', { args: [APPROVE] });
+      expect(await outcome).toEqual({ status: 'succeeded', note: null });
+    }
+
+    it('starts after the preview, and holds the review until the event arrives', async () => {
+      const { activities, begun, reviewed } = withCaptions();
+      const run = await start(activities, { skipTime: false });
+      await begun;
+
+      expect(
+        calledBefore(activities.createPreview, activities.startCaptions),
+      ).toBe(true);
+      expect(activities.markAwaitingReview).not.toHaveBeenCalled();
+
+      await run.handle.signal('analysisJobEnded', DONE);
+      await reviewed;
+
+      expect(activities.finishCaptions).toHaveBeenCalledWith(run.jobId, NAME);
+      expect(
+        calledBefore(activities.finishCaptions, activities.markAwaitingReview),
+      ).toBe(true);
+      expect(activities.checkCaptions).not.toHaveBeenCalled();
+      await approve(run);
+    }, 60_000);
+
+    it('keeps the first result: a repeated event changes nothing', async () => {
+      const { activities, begun, reviewed } = withCaptions();
+      const run = await start(activities, { skipTime: false });
+      await begun;
+
+      await run.handle.signal('analysisJobEnded', DONE);
+      await run.handle.signal('analysisJobEnded', {
+        ...DONE,
+        status: 'failed',
+        failureReason: 'late',
+      });
+      await reviewed;
+
+      expect(activities.finishCaptions).toHaveBeenCalledTimes(1);
+      expect(activities.markStepFailed).not.toHaveBeenCalled();
+      await approve(run);
+    }, 60_000);
+
+    it('ignores the event of another service job', async () => {
+      const { activities, begun, reviewed } = withCaptions({
+        checkCaptions: vi.fn(async () => ({ status: 'completed' })),
+      });
+      const run = await start(activities, { skipTime: false });
+      await begun;
+
+      await run.handle.signal('analysisJobEnded', {
+        ...DONE,
+        providerJobId: 'another',
+        status: 'failed',
+      });
+      await env.sleep('11 minutes');
+      await reviewed;
+
+      expect(activities.markStepFailed).not.toHaveBeenCalled();
+      expect(activities.finishCaptions).toHaveBeenCalledTimes(1);
+      await approve(run);
+    }, 60_000);
+
+    it('asks the service after 10 minutes when the event is lost', async () => {
+      const { activities, begun, reviewed } = withCaptions({
+        checkCaptions: vi
+          .fn()
+          .mockResolvedValueOnce({ status: 'running' })
+          .mockResolvedValue({ status: 'completed' }),
+      });
+      const run = await start(activities, { skipTime: false });
+      await begun;
+      expect(activities.checkCaptions).not.toHaveBeenCalled();
+
+      await env.sleep('21 minutes');
+      await reviewed;
+
+      expect(activities.checkCaptions).toHaveBeenCalledTimes(2);
+      expect(activities.finishCaptions).toHaveBeenCalledTimes(1);
+      await approve(run);
+    }, 60_000);
+
+    it('times out after an hour, and the job still goes to review', async () => {
+      const { activities, begun, reviewed } = withCaptions();
+      const run = await start(activities, { skipTime: false });
+      await begun;
+
+      await env.sleep('61 minutes');
+      await reviewed;
+
+      expect(activities.checkCaptions).toHaveBeenCalledTimes(6);
+      expect(activities.markStepFailed).toHaveBeenCalledWith(
+        run.jobId,
+        'captions',
+        'Timed out',
+      );
+      await approve(run);
+    }, 60_000);
+
+    it('records a failed transcription, and the job still goes to review', async () => {
+      const { activities, begun, reviewed } = withCaptions();
+      const run = await start(activities, { skipTime: false });
+      await begun;
+
+      await run.handle.signal('analysisJobEnded', {
+        ...DONE,
+        status: 'failed',
+        failureReason: 'The audio is unreadable',
+      });
+      await reviewed;
+
+      expect(activities.markStepFailed).toHaveBeenCalledWith(
+        run.jobId,
+        'captions',
+        'The audio is unreadable',
+      );
+      expect(activities.finishCaptions).not.toHaveBeenCalled();
+      expect(activities.markFailed).not.toHaveBeenCalled();
+      await approve(run);
+    }, 60_000);
+
+    it.each([
+      ['captions are off for the stage', {}, true],
+      [
+        'the source has no audio',
+        { probeMedia: vi.fn(async () => ({ ...VIDEO, audio: null })) },
+        false,
+      ],
+      [
+        'the source is longer than an hour',
+        {
+          probeMedia: vi.fn(async () => ({
+            ...VIDEO,
+            container: { ...VIDEO.container, durationSeconds: 3601 },
+          })),
+        },
+        false,
+      ],
+    ])(
+      'skips the step when %s',
+      async (_why, overrides, asked) => {
+        const activities = mockActivities(overrides);
+        const run = await startAndAwaitReview(activities);
+
+        expect(activities.markStepsSkipped).toHaveBeenCalledWith(run.jobId, [
+          'captions',
+        ]);
+        expect(activities.startCaptions).toHaveBeenCalledTimes(asked ? 1 : 0);
+        expect(activities.finishCaptions).not.toHaveBeenCalled();
+        await approve(run);
+      },
+      60_000,
+    );
+
+    it('skips the step when the preview failed', async () => {
+      const activities = mockActivities({
+        createPreview: vi.fn(async () => {
+          throw ApplicationFailure.nonRetryable('Transcoding failed');
+        }),
+      });
+      const { jobId, outcome } = await start(activities);
+
+      expect(await outcome).toBeInstanceOf(WorkflowFailedError);
+      expect(activities.markStepsSkipped).toHaveBeenCalledWith(jobId, [
+        'captions',
+      ]);
+      expect(activities.startCaptions).not.toHaveBeenCalled();
+    }, 60_000);
+  });
+
+  describe('what the run shows in Temporal', () => {
+    async function attributes(handle: WorkflowHandle) {
+      const { typedSearchAttributes } = await handle.describe();
+      return Object.fromEntries(
+        typedSearchAttributes
+          .getAll()
+          .filter(({ key }) =>
+            Object.values(JOB_SEARCH_ATTRIBUTES).some(
+              ({ name }) => name === key.name,
+            ),
+          )
+          .map(({ key, value }) => [key.name, value]),
+      );
+    }
+
+    async function currentDetails(handle: WorkflowHandle): Promise<string> {
+      const metadata = await handle.query<{ currentDetails?: string }>(
+        '__temporal_workflow_metadata',
+      );
+      return metadata.currentDetails ?? '';
+    }
+
+    /** Each activity's summary, by the first argument that tells calls apart. */
+    async function summaries(handle: WorkflowHandle): Promise<string[]> {
+      const { events } = await handle.fetchHistory();
+      return (events ?? [])
+        .filter((e) => e.activityTaskScheduledEventAttributes)
+        .map((e) =>
+          e.userMetadata?.summary
+            ? defaultPayloadConverter.fromPayload<string>(
+                e.userMetadata.summary,
+              )
+            : '(none)',
+        );
+    }
+
+    it('indexes a running job, then one waiting for review, then approved', async () => {
+      const probed = deferred<MediaMetadata>();
+      const probing = deferred();
+      const activities = mockActivities({
+        probeMedia: vi.fn(() => {
+          probing.resolve();
+          return probed.promise;
+        }),
+      });
+      const reached = deferred();
+      const recorded = deferred();
+      activities.markAwaitingReview.mockImplementation(async () => {
+        reached.resolve();
+        await recorded.promise;
+      });
+      const { handle, outcome } = await start(activities, { skipTime: false });
+
+      await probing.promise;
+      expect(await attributes(handle)).toEqual({ JobStatus: 'running' });
+      expect(await currentDetails(handle)).toBe('Processing');
+
+      probed.resolve(VIDEO);
+      await reached.promise;
+      // Never ahead of Postgres: the write is still going.
+      expect(await attributes(handle)).toEqual({
+        JobStatus: 'running',
+        HasVideo: true,
+        SourceHeight: 240,
+        SourceDurationSeconds: 1,
+      });
+      recorded.resolve();
+      await vi.waitFor(
+        async () =>
+          expect(await attributes(handle)).toMatchObject({
+            JobStatus: 'awaiting_review',
+          }),
+        { timeout: 10_000 },
+      );
+      expect(await currentDetails(handle)).toMatch(
+        /^Waiting for review since \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
+      );
+
+      await handle.executeUpdate('submitReview', { args: [APPROVE] });
+      await outcome;
+      expect(await attributes(handle)).toEqual({
+        JobStatus: 'succeeded',
+        ReviewDecision: 'approve',
+        HasVideo: true,
+        SourceHeight: 240,
+        SourceDurationSeconds: 1,
+      });
+      // Every call is labelled, in the web app's words.
+      const labels = await summaries(handle);
+      expect(labels).not.toContain('(none)');
+      expect(labels).toEqual(
+        expect.arrayContaining([
+          STEP_LABELS.promote,
+          STEP_LABELS.probe,
+          'Thumbnail',
+          'Preview',
+          'HLS 360p',
+          'HLS playlist',
+          'Record skipped: HLS 720p, HLS 1080p',
+          'Record succeeded',
+        ]),
+      );
+    }, 60_000);
+
+    it('indexes a rejection, and an audio file has no height', async () => {
+      const activities = mockActivities({
+        probeMedia: vi.fn(async () => AUDIO),
+      });
+      const { handle, outcome } = await startAndAwaitReview(activities);
+
+      await handle.executeUpdate('submitReview', {
+        args: [{ ...APPROVE, decision: 'reject', note: 'Too quiet' }],
+      });
+      await outcome;
+
+      expect(await attributes(handle)).toEqual({
+        JobStatus: 'rejected',
+        ReviewDecision: 'reject',
+        HasVideo: false,
+        SourceDurationSeconds: 1,
+      });
+    }, 60_000);
+
+    it('indexes the step that failed the job', async () => {
+      const activities = mockActivities({
+        createHlsRendition: vi.fn(async () => {
+          throw ApplicationFailure.nonRetryable('Could not transcode');
+        }),
+      });
+      const { handle, outcome } = await start(activities);
+      await outcome;
+
+      expect(await attributes(handle)).toMatchObject({
+        JobStatus: 'failed',
+        FailedStep: 'hls_360p',
+      });
+      expect(await summaries(handle)).toContain('Record failed: HLS 360p');
+    }, 60_000);
+  });
+
+  // Histories of real runs of clip.mp4, recorded on the code just before
+  // search attributes (add-workflow-search-attributes D4). A run can wait for
+  // review across a deploy, so they must replay until none is left open.
+  describe('runs started before search attributes', () => {
+    it.each(['waiting', 'approved'])(
+      'replays a run that was %s',
+      async (n) => {
+        const history: unknown = JSON.parse(
+          await readFile(
+            new URL(
+              `./fixtures/process-job-before-search-attributes-${n}.json`,
+              import.meta.url,
+            ),
+            'utf8',
+          ),
+        );
+
+        await expect(
+          Worker.runReplayHistory({ workflowBundle: bundle }, history),
+        ).resolves.toBeUndefined();
+      },
+      60_000,
+    );
+  });
 });

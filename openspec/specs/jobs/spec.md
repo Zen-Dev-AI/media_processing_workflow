@@ -278,13 +278,13 @@ A rejected job SHALL end in status `rejected` with `completedAt` set, its review
 
 ### Requirement: Get a job
 
-The system SHALL return one job via `GET /jobs/:id` to signed-in users: the job's fields as in the job list, its step records (name, status, attempt, progress, start and end times, error message) in step order, and links to its outputs where they exist. An unknown or malformed id SHALL get `404 Not Found`, and a request without a valid access token SHALL get `401 Unauthorized`.
+The system SHALL return one job via `GET /jobs/:id` to signed-in users: the job's fields as in the job list, its step records (name, status, attempt, progress, start and end times, error message) in step order, and links to its outputs where they exist, including a link to its captions with their language. An unknown or malformed id SHALL get `404 Not Found`, and a request without a valid access token SHALL get `401 Unauthorized`.
 
 #### Scenario: Job with its steps
 
 - **GIVEN** a succeeded job for a video file
 - **WHEN** a signed-in client sends `GET /jobs/<its id>`
-- **THEN** the response contains the job, its 9 step records in step order, a thumbnail link, a preview link and the address of its HLS master playlist
+- **THEN** the response contains the job, its 10 step records in step order, a thumbnail link, a preview link, the address of its HLS master playlist, and a captions link with the captions' language
 
 #### Scenario: Unknown job
 

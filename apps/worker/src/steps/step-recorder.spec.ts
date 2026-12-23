@@ -108,6 +108,32 @@ describe('StepRecorder (real SQL on PGlite)', () => {
     expect((await stepOf(testDb, jobId, 'hls_360p')).progress).toBe(100);
   });
 
+  it('keeps a step running between start and finish', async () => {
+    const jobId = await runningJob();
+
+    await recorder.start(jobId, 'captions', { attempt: 1 }, async () => {});
+    const started = await stepOf(testDb, jobId, 'captions');
+    expect(started).toMatchObject({ status: 'running', completedAt: null });
+
+    await expect(
+      recorder.finish(jobId, 'captions', async () => {
+        throw new Error('Could not store the captions');
+      }),
+    ).rejects.toThrow();
+    expect(await stepOf(testDb, jobId, 'captions')).toMatchObject({
+      status: 'running',
+      errorMessage: 'Could not store the captions',
+    });
+
+    await recorder.finish(jobId, 'captions', async () => {});
+    expect(await stepOf(testDb, jobId, 'captions')).toMatchObject({
+      status: 'succeeded',
+      attempt: 1,
+      startedAt: started.startedAt,
+      errorMessage: null,
+    });
+  });
+
   it('ignores progress for a step that is not running', async () => {
     const jobId = await runningJob();
 

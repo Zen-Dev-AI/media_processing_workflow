@@ -89,6 +89,9 @@ export default defineConfig({
         TEMPORAL_API_KEY: '',
         TEMPORAL_TASK_QUEUE: TEST_TASK_QUEUE,
         ...workerAwsEnv(stage),
+        // No Transcribe in the suite: it stays fast and free, and the step
+        // is recorded as skipped (openspec add-captions D7).
+        CAPTIONS_ENABLED: 'false',
         FFPROBE_PATH: process.env.FFPROBE_PATH ?? 'ffprobe',
         FFMPEG_PATH: process.env.FFMPEG_PATH ?? 'ffmpeg',
         // No suite test waits on the reconciler; a short interval cleans up

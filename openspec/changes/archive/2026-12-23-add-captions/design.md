@@ -37,6 +37,7 @@ Facts from AWS's docs (checked 2026-12-21):
 - **Placement:**
   - `STEP_NAMES` gains `captions` between `hls_playlist` and `qc_review`.
   - Edges: `preview → captions` and `captions → qc_review`.
+  - A second `patched('captions')` guard keeps runs that began before this step (such as jobs waiting for review) replaying.
   - In the workflow, `captions` starts as soon as `preview` succeeds, alongside the HLS steps that are still running.
 - **Input:** Transcribe reads `preview.mp4`, not the source.
   - The preview is always a format Transcribe accepts (MP4 with AAC).
@@ -89,6 +90,7 @@ EventBridge delivery is best-effort, so the wait has a fallback:
 - The workflow waits up to 10 minutes for the signal, then runs `checkCaptions(providerJobId)` (`GetTranscriptionJob`), and repeats.
 - A completed or failed check counts the same as an event.
 - One hour after the start it stops and fails the step with `Timed out`.
+- A check that itself fails after its retries counts as "still running": the next one, or the event, can still finish the step.
 - Timers are cheap in Temporal, and a short clip almost always finishes before the first check.
 
 The same helper serves moderation later: `awaitAnalysisJob(providerJobId, check)`, in `workflows/analysis.ts`, deterministic.
@@ -102,6 +104,8 @@ The same helper serves moderation later: `awaitAnalysisJob(providerJobId, check)
   - deletes the Transcribe job (its metadata would otherwise stay for 90 days).
 - **Transcribe's raw output** (the transcript JSON and the original VTT) goes under `jobs/<id>/analysis/transcribe/`. That's outside `outputs/`, so the API can't read it, and it's removed with the job's other files.
 - **Retries:** a retried `startCaptions` that hits `ConflictException` (the name is taken) treats the job as already started and returns the same name. `finishCaptions` is safe to repeat.
+- **A retry after the Transcribe job was deleted** finds no job. If `captions_language` is already set, the captions were stored and the step succeeds; otherwise it fails.
+- **No detected language** is stored as `und`, which the page labels just `Captions`.
 - **Silence:** a transcript with no speech still produces a valid, empty VTT. That counts as success.
 
 ### D5. Analysis steps don't decide the job
@@ -115,6 +119,7 @@ The same helper serves moderation later: `awaitAnalysisJob(providerJobId, check)
 
 - `JobOutputs.captions = { url, language } | null`, with a signed link like the preview's.
 - The web page adds `<track kind="captions" srclang={language} label={...} src={url}>` to the preview `<video>` and the HLS `<video>`, with `crossOrigin="anonymous"`. The media bucket already allows `GET` from the web origin.
+- **Audio-only files** keep the `<audio>` player, with the current caption line shown under it, always on. Browsers draw captions only over a picture: Chrome shows nothing in `<audio>`, nor in a `<video>` whose file has no video track (seen on `dev`, 2026-12-23). The page reads the track's `cuechange` events instead.
 - hls.js plays through Media Source Extensions, and native text tracks work alongside it.
 - **Alternative: an `#EXT-X-MEDIA:TYPE=SUBTITLES` rendition in the master playlist.** Rejected for now:
   - FFmpeg's MPEG-TS segments don't start at time 0, so the VTT would need an `X-TIMESTAMP-MAP` header to line up;
@@ -134,8 +139,8 @@ The same helper serves moderation later: `awaitAnalysisJob(providerJobId, check)
   - the rule, with a queue policy that lets `events.amazonaws.com` send from that rule's ARN only.
 - **`WorkerRole` gains:**
   - `transcribe:StartTranscriptionJob`, `transcribe:GetTranscriptionJob` and `transcribe:DeleteTranscriptionJob` on `arn:aws:transcribe:<region>:<account>:transcription-job/<stack name>-*`;
-  - `sqs:ReceiveMessage`, `sqs:DeleteMessage` and `sqs:ChangeMessageVisibility` on the analysis queue.
-- **S3 access:** the worker can already read and write under `jobs/`. Transcribe reads the input and writes the output with the caller's permissions when no `DataAccessRoleArn` is given (task 1.1 confirms this).
+  - `sqs:ReceiveMessage` and `sqs:DeleteMessage` on the analysis queue.
+- **S3 access:** the worker can already read and write under `jobs/`. Transcribe reads the input and writes the output with the caller's permissions when no `DataAccessRoleArn` is given (confirmed by task 1.1).
 
 ## Failure modes
 
@@ -150,8 +155,6 @@ The same helper serves moderation later: `awaitAnalysisJob(providerJobId, check)
 
 ## Risks / Trade-offs
 
-- **[Unverified] which identity Transcribe uses for S3 without `DataAccessRoleArn`.** AWS's examples show a data access role. If the caller's permissions aren't enough, add a `TranscribeDataRole` (trusted by `transcribe.amazonaws.com`, with `aws:SourceAccount` and `aws:SourceArn` conditions, `GetObject` on outputs and `PutObject` on `analysis/`) and `iam:PassRole` for the worker. Task 1.1 settles it before any code.
-- **[Unverified] the subtitle file name.** D4 avoids the question by reading `SubtitleFileUris`.
 - **Language identification on short or noisy clips** can pick the wrong language. That's acceptable for review. `LanguageOptions` could narrow it later.
 - **Cost:** about $0.024 a minute of audio, in `dev` and `staging` only.
 - **The consumer adds a second long-poll loop to the worker.** It shuts down in `onModuleDestroy`, like ingestion, before connections close.
@@ -164,4 +167,14 @@ The same helper serves moderation later: `awaitAnalysisJob(providerJobId, check)
 
 ## Open Questions
 
-None. Task 1.1 settles the S3 identity.
+None.
+
+## Task 1.1 results (`dev`, under the worker role, 2026-12-23)
+
+- **S3 identity:** the caller's permissions are enough. No `DataAccessRoleArn`, no extra role.
+- **`SubtitleFileUris`:** one `https://s3.<region>.amazonaws.com/<bucket>/<key>` address, with the key `<OutputKey><job name>.vtt`. The file is stored as `binary/octet-stream`, so the copy in D4 sets `text/vtt`.
+- **Event:** as documented, with `detail.TranscriptionJobName` and `detail.TranscriptionJobStatus`. It arrived within seconds.
+- **No speech** (a plain tone): `COMPLETED`, an empty `WEBVTT` file, and a guessed language (`en-US`).
+- **Errors:** a taken name gives `ConflictException`; reading or deleting a job that doesn't exist gives `BadRequestException` ("The requested job couldn't be found").
+- **Time:** about 13 seconds from start to finish for a 13-second clip in the check, and 4 seconds for the whole step in the app.
+- Transcribe also leaves an empty `.write_access_check_file.temp` beside its output.

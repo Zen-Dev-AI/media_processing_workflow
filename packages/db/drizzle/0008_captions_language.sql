@@ -1,0 +1,1 @@
+ALTER TABLE "jobs" ADD COLUMN "captions_language" varchar(35);

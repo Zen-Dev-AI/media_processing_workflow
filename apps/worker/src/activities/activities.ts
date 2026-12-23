@@ -83,9 +83,31 @@ export interface OutputActivitiesApi {
   ): Promise<void>;
 }
 
+/** What an analysis step's start activity did. */
+export type StartedAnalysis =
+  /** The stage has the step turned off; nothing was started. */
+  { disabled: true } | { disabled: false; providerJobId: string };
+
+/** The state of a managed service's job. */
+export interface AnalysisCheck {
+  status: 'running' | 'completed' | 'failed';
+  failureReason?: string;
+}
+
+/** The `captions` step (add-captions D2 to D4). */
+export interface CaptionsActivitiesApi {
+  /** Starts transcribing the preview and returns at once. */
+  startCaptions(jobId: string): Promise<StartedAnalysis>;
+  /** Asks the service, for when its event is late or lost. */
+  checkCaptions(providerJobId: string): Promise<AnalysisCheck>;
+  /** Stores the captions and their language; the step succeeds. */
+  finishCaptions(jobId: string, providerJobId: string): Promise<void>;
+}
+
 export type JobActivities = JobStatusActivitiesApi &
   MediaActivitiesApi &
-  OutputActivitiesApi;
+  OutputActivitiesApi &
+  CaptionsActivitiesApi;
 
 /** What reconcileJob did to a job. */
 export type ReconcileOutcome =

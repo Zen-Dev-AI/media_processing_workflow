@@ -128,6 +128,14 @@ export const JobOutputsSchema = z.object({
     .nullable(),
   /** API-relative path of the HLS master playlist, e.g. `/jobs/<id>/hls/master.m3u8`. */
   hlsMasterPath: z.string().startsWith('/').nullable(),
+  /** Short-lived signed link to the WebVTT captions, and their language. */
+  captions: z
+    .object({
+      url: z.url(),
+      /** Language tag Transcribe detected, e.g. `en-US`. */
+      language: z.string().min(1),
+    })
+    .nullable(),
 });
 export type JobOutputs = z.infer<typeof JobOutputsSchema>;
 

@@ -30,7 +30,7 @@ Each job's workflow run SHALL carry these search attributes: `JobStatus` (Keywor
 
 ### Requirement: Job runs are readable in the Temporal UI
 
-Each job's run SHALL show the source's file name as its summary, and SHALL publish as its current details what it is doing: processing, or waiting for review since a given time. Each activity call SHALL carry a summary that names its step in the words the web app uses, such as `HLS 360p`.
+Each job's run SHALL show the source's file name as its summary, and SHALL publish as its current details what it is doing (processing, or waiting for review since a given time) or how it ended. Each activity call SHALL carry a summary that names its step in the words the web app uses, such as `HLS 360p`.
 
 #### Scenario: Waiting run
 
@@ -55,7 +55,7 @@ Search attributes SHALL hold only job states, step names and media facts. User e
 
 ### Requirement: Missing registrations stop the worker at startup
 
-The worker SHALL check at startup that every job search attribute is registered on its namespace with the right type. When one is missing or has another type, it SHALL stop with an error that names each such attribute and its type. A run SHALL never fail later because an attribute isn't registered.
+The worker SHALL check at startup that every job search attribute is registered on its namespace and accepts values of its type. When one is missing or doesn't, it SHALL stop with an error that names each such attribute and its type. A run SHALL never fail later because an attribute isn't registered.
 
 #### Scenario: Unregistered namespace
 

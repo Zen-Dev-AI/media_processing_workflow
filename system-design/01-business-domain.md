@@ -92,7 +92,7 @@ Design notes:
 
 ## The step graph and step state machine
 
-Every job runs the same nine steps, in a fixed graph shared by the worker, the API and the web app (`packages/contracts/src/steps.ts`):
+Every job runs the same ten steps, in a fixed graph shared by the worker, the API and the web app (`packages/contracts/src/steps.ts`):
 
 ```mermaid
 flowchart LR
@@ -106,7 +106,9 @@ flowchart LR
   h720 --> playlist
   h1080 --> playlist
   thumbnail --> qc[qc_review<br/>waits for a person]
+  preview --> captions[captions]
   preview --> qc
+  captions --> qc
   playlist --> qc
 ```
 
@@ -114,7 +116,7 @@ Each step has its own lifecycle:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> pending: job starts running<br/>(9 rows inserted)
+  [*] --> pending: job starts running<br/>(10 rows inserted)
   pending --> running: activity attempt starts<br/>(qc_review: outputs ready)
   running --> running: retry (attempt + 1,<br/>last error kept)
   running --> succeeded: done (qc_review: approved)
@@ -130,7 +132,8 @@ Business rules encoded in the graph (`apps/worker/src/workflows/plan.ts`):
 - **Audio-only sources** get only `preview` (AAC audio in an MP4 container). Thumbnail, HLS and the playlist are `skipped`.
 - **Never upscale.** A rendition taller than the source is `skipped`, except `hls_360p`, which always runs so every video has a stream.
 - **A failed output does not stop the others.** A broken preview still leaves a playable HLS stream, so the operator can see what worked. The job fails only after every output step has ended, with the first failure in step order as its message (for example `preview: Transcoding failed`, or `thumbnail: Could not create the thumbnail`).
-- **`skipped` keeps the graph stable.** The graph never changes shape per job. The UI always shows nine nodes, and `skipped` means "not needed here". The alternative, a dynamic graph, would make every job page look different and the code that draws it harder (_pipeline D1_).
+- **Captions never decide the job.** `captions` is an analysis step: a reviewer can judge a stream without it, so a Transcribe outage shows as a `failed` step and the job still reaches review (_add-captions D5_).
+- **`skipped` keeps the graph stable.** The graph never changes shape per job. The UI always shows ten nodes, and `skipped` means "not needed here". The alternative, a dynamic graph, would make every job page look different and the code that draws it harder (_pipeline D1_).
 
 ## Functional requirements
 

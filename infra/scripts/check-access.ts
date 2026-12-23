@@ -31,6 +31,10 @@ import {
   StartMessageMoveTaskCommand,
 } from '@aws-sdk/client-sqs';
 import {
+  GetTranscriptionJobCommand,
+  TranscribeClient,
+} from '@aws-sdk/client-transcribe';
+import {
   fromNodeProviderChain,
   fromTemporaryCredentials,
 } from '@aws-sdk/credential-providers';
@@ -97,6 +101,8 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
   const media = outputs['MediaBucketName']!;
   const queueUrl = outputs['IngestQueueUrl']!;
   const dlqUrl = outputs['IngestDlqUrl']!;
+  const analysisQueueUrl = outputs['AnalysisEventsQueueUrl']!;
+  const analysisJobPrefix = outputs['AnalysisJobPrefix']!;
   const region = regionOfQueueUrl(queueUrl);
   const profile = process.env['AWS_PROFILE'] || 'default';
   const developer = fromNodeProviderChain({ profile });
@@ -116,6 +122,10 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
   const apiSqs = new SQSClient({ region, credentials: apiCreds });
   const workerS3 = new S3Client({ region, credentials: workerCreds });
   const workerSqs = new SQSClient({ region, credentials: workerCreds });
+  const workerTranscribe = new TranscribeClient({
+    region,
+    credentials: workerCreds,
+  });
   const developerS3 = new S3Client({ region, credentials: developer });
 
   const id = `check-access-${randomUUID()}`;
@@ -133,6 +143,15 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
   const remove = (s3: S3Client, bucket: string, key: string) => () =>
     s3
       .send(new DeleteObjectCommand({ Bucket: bucket, Key: key }))
+      .then(() => {});
+
+  const readTranscription = (prefix: string) => () =>
+    workerTranscribe
+      .send(
+        new GetTranscriptionJobCommand({
+          TranscriptionJobName: `${prefix}-captions-${missing}`,
+        }),
+      )
       .then(() => {});
 
   const checks: Check[] = [
@@ -404,6 +423,52 @@ async function checkStage(stage: StageName): Promise<CheckResult[]> {
       action: 'read outside jobs/ in media',
       expected: 'denied',
       run: head(workerS3, media, `other/${missing}`),
+    },
+    {
+      role: 'WorkerRole',
+      action: 'receive analysis events',
+      expected: 'allowed',
+      run: () =>
+        workerSqs
+          .send(
+            new ReceiveMessageCommand({
+              QueueUrl: analysisQueueUrl,
+              MaxNumberOfMessages: 1,
+              WaitTimeSeconds: 0,
+              VisibilityTimeout: 0,
+            }),
+          )
+          .then(() => {}),
+    },
+    {
+      role: 'ApiRole',
+      action: 'receive analysis events',
+      expected: 'denied',
+      run: () =>
+        apiSqs
+          .send(
+            new ReceiveMessageCommand({
+              QueueUrl: analysisQueueUrl,
+              MaxNumberOfMessages: 1,
+              WaitTimeSeconds: 0,
+              VisibilityTimeout: 0,
+            }),
+          )
+          .then(() => {}),
+    },
+    {
+      role: 'WorkerRole',
+      action: "read this stage's transcription",
+      expected: 'allowed',
+      // No such job, which Transcribe says only after access is checked.
+      allowedErrors: ['BadRequestException', 'NotFoundException'],
+      run: readTranscription(analysisJobPrefix),
+    },
+    {
+      role: 'WorkerRole',
+      action: "read another stage's transcription",
+      expected: 'denied',
+      run: readTranscription(`${analysisJobPrefix}other`),
     },
     // --- No app role ---------------------------------------------------
     {

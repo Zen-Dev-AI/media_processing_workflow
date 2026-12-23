@@ -5,6 +5,7 @@ import {
   type ProcessJobInput,
   ProcessJobInputSchema,
 } from '@repo/contracts/jobs';
+import { JOB_SEARCH_ATTRIBUTES } from '@repo/contracts/workflow-attributes';
 import {
   Client,
   WorkflowExecutionAlreadyStartedError,
@@ -14,6 +15,16 @@ import { TEMPORAL_CLIENT } from '../temporal/temporal.module.js';
 
 /** How long a start waits for Temporal before it counts as failed. */
 export const START_DEADLINE_MS = 5_000;
+
+/** Temporal refuses a run summary over 400 bytes; UTF-8 needs up to 4 each. */
+const SUMMARY_MAX_CHARACTERS = 100;
+
+/** The uploaded file, described on the run for whoever opens it in Temporal. */
+export interface JobSource {
+  filename: string;
+  sizeBytes: number;
+  contentType: string;
+}
 
 /**
  * Starts the `processJob` workflow for a job (walking-skeleton design D5). A
@@ -31,8 +42,12 @@ export class JobWorkflowStarter {
    * Starts the job's workflow. A run that already exists for the job counts
    * as success: upload events can be delivered more than once
    * (add-media-upload-ingestion design D7).
+   *
+   * `source` only labels the run (add-workflow-search-attributes D2): the
+   * file name is its summary, which isn't searchable, and nothing here says
+   * who uploaded it.
    */
-  async start(input: ProcessJobInput): Promise<void> {
+  async start(input: ProcessJobInput, source: JobSource): Promise<void> {
     // Validate here: workflow code stays free of Zod (design D5).
     const args = ProcessJobInputSchema.parse(input);
 
@@ -50,6 +65,15 @@ export class JobWorkflowStarter {
             workflowId: args.jobId,
             workflowIdConflictPolicy: 'FAIL',
             workflowIdReusePolicy: 'REJECT_DUPLICATE',
+            typedSearchAttributes: [
+              { key: JOB_SEARCH_ATTRIBUTES.jobStatus, value: 'queued' },
+            ],
+            staticSummary: summaryOf(source.filename),
+            staticDetails: [
+              `- Job: ${args.jobId}`,
+              `- Size: ${source.sizeBytes} bytes`,
+              `- Type: ${source.contentType}`,
+            ].join('\n'),
           }),
       );
     } catch (err) {
@@ -59,4 +83,12 @@ export class JobWorkflowStarter {
       throw err;
     }
   }
+}
+
+function summaryOf(filename: string): string {
+  // By code point, so a character is never cut in half.
+  const characters = [...filename];
+  return characters.length <= SUMMARY_MAX_CHARACTERS
+    ? filename
+    : `${characters.slice(0, SUMMARY_MAX_CHARACTERS - 1).join('')}…`;
 }

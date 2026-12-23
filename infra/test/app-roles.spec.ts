@@ -22,6 +22,7 @@ function synth(trust: AppRoleTrust = 'account') {
   const mediaBucket = new Bucket(stack, 'MediaBucket');
   const ingestQueue = new Queue(stack, 'IngestQueue');
   const ingestDeadLetterQueue = new Queue(stack, 'IngestDlq');
+  const analysisQueue = new Queue(stack, 'AnalysisQueue');
   const apiRole = new ApiRole(stack, 'ApiRole', {
     trust,
     ingestBucket,
@@ -33,12 +34,15 @@ function synth(trust: AppRoleTrust = 'account') {
     trust,
     ingestBucket,
     mediaBucket,
+    analysisQueue,
+    analysisJobPrefix: 'MediaIngestion-dev',
   });
   return {
     ingestBucket,
     mediaBucket,
     ingestQueue,
     ingestDeadLetterQueue,
+    analysisQueue,
     apiRole,
     workerRole,
     template: Template.fromStack(stack),
@@ -146,8 +150,9 @@ describe('the API job outputs pattern', () => {
 });
 
 describe('WorkerRole', () => {
-  it('may only move uploads into job storage and read job files', () => {
-    const { workerRole, ingestBucket, mediaBucket, template } = synth();
+  it('may only move uploads into job storage, read job files and analyse them for its stage', () => {
+    const { workerRole, ingestBucket, mediaBucket, analysisQueue, template } =
+      synth();
 
     expect(resourceOf(template, workerRole).Properties['Policies']).toEqual([
       {
@@ -169,6 +174,36 @@ describe('WorkerRole', () => {
             },
             listUnderPrefix('ReportMissingUploads', ingestBucket, 'uploads/'),
             listUnderPrefix('ReportMissingJobFiles', mediaBucket, 'jobs/'),
+            {
+              Sid: 'TranscribeJobAudio',
+              Effect: 'Allow',
+              Action: [
+                'transcribe:StartTranscriptionJob',
+                'transcribe:GetTranscriptionJob',
+                'transcribe:DeleteTranscriptionJob',
+              ],
+              // The `-` ends the stage's name, so `dev` can't match `dev2`.
+              Resource: {
+                'Fn::Join': [
+                  '',
+                  [
+                    'arn:',
+                    { Ref: 'AWS::Partition' },
+                    ':transcribe:',
+                    { Ref: 'AWS::Region' },
+                    ':',
+                    { Ref: 'AWS::AccountId' },
+                    ':transcription-job/MediaIngestion-dev-*',
+                  ],
+                ],
+              },
+            },
+            {
+              Sid: 'ReceiveAnalysisEvents',
+              Effect: 'Allow',
+              Action: ['sqs:ReceiveMessage', 'sqs:DeleteMessage'],
+              Resource: arnOf(analysisQueue),
+            },
           ],
         },
       },

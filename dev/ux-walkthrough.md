@@ -26,10 +26,50 @@ Status: `open` (found, not decided), `planned` (a change will fix it), `fixed`, 
 | UX-16 | Database down    | The upload says "processing will start shortly" while no job can be created, and nothing corrects it | Medium   | open   |
 | UX-17 | Set-aside events | Events are listed by upload ID, not by file name                                                     | Low      | open   |
 | UX-18 | Database down    | Reloading a page during an outage sends a signed-in user to the sign-in page                         | Medium   | open   |
+| UX-19 | Review           | Approving reloads the video players and the thumbnail, so the page flashes empty                     | Low      | open   |
+| UX-20 | API unreachable  | The browser's own "Failed to fetch" is shown when the API can't be reached                           | Medium   | open   |
 
 Severity: **High** blocks or misleads the user; **Medium** slows them down or leaves them unsure what happened; **Low** is polish.
 
-## Flows
+## Flows at a glance
+
+Every flow worth trying, with what should happen. The steps come from the code and the e2e suite. The flows with a link were also walked through by hand and are written up below.
+
+Start the project first ([Running locally](running-locally.md)) and open http://localhost:3000. The sample files are in `test-fixtures/media/`.
+
+### Main flows
+
+| Flow                                           | Try it                                                              | What should happen                                                                |
+| ---------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Sign up                                        | **Sign up**, with a new email and a password of 8 to 128 characters | You land on Jobs, signed in                                                       |
+| Sign in                                        | Open `/jobs` while signed out                                       | You're sent to sign in, then back to the page you asked for                       |
+| Stay signed in                                 | Reload any page                                                     | Still signed in: the refresh cookie gets a new access token                       |
+| Upload ([flow 1](#1-upload-2026-12-16))        | Choose `clip.mp4`, then **Upload**                                  | The job appears by itself and goes `running` → `awaiting review` in a few seconds |
+| Follow a job                                   | Click the file name while it's running                              | The step graph updates live. Renditions taller than the source are `skipped`      |
+| Audio only                                     | Upload `tone.m4a`                                                   | An audio preview, with no thumbnail or HLS stream                                 |
+| Approve ([flow 6](#6-review-a-job-2026-12-23)) | Watch the outputs, then **Approve**                                 | The job is `succeeded` and the page says when it was approved                     |
+| Reject                                         | Write a note, then **Reject**                                       | The job is `rejected` with the note shown, and the outputs stay                   |
+| Sign out                                       | **Sign out**                                                        | Back to sign in, and the signed-in pages are closed                               |
+
+### Breaking and error flows
+
+| Flow                                                                                           | Try it                                                                    | What should happen                                                                          |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Wrong password                                                                                 | Sign in with a wrong password                                             | "Email or password is wrong", the same as for an unknown email                              |
+| Too many attempts                                                                              | Get it wrong six times within 15 minutes                                  | "Too many attempts, try again later"                                                        |
+| Email already used                                                                             | Sign up with an existing email                                            | "An account with this email already exists"                                                 |
+| Wrong kind of file                                                                             | Choose a `.txt` file                                                      | "Only audio and video files are accepted", and nothing is sent                              |
+| Not really media ([flow 2](#2-a-failed-job-debugged-with-temporal-2026-12-21))                 | Upload `not-media.mp4`                                                    | The job is `failed` at "Read metadata", and later steps are `skipped`                       |
+| Reject without a note ([flow 6](#6-review-a-job-2026-12-23))                                   | **Reject** with an empty note                                             | "A note is required to reject", and nothing is sent                                         |
+| Decide twice                                                                                   | Open the job in two tabs, decide in one, then the other before it updates | "The job is not awaiting review". The first decision stands                                 |
+| Unknown job                                                                                    | Open `/jobs/` with a made-up ID                                           | "Job not found"                                                                             |
+| Worker crash ([flow 3](#3-a-worker-that-dies-mid-job-2026-12-23))                              | Kill the worker during a transcode, then restart it                       | The interrupted steps run again as attempt 2, and the job finishes                          |
+| Run terminated ([flow 4](#4-a-run-stopped-from-outside-repaired-by-the-reconciler-2026-12-23)) | Terminate the run in Temporal                                             | Within about 4 minutes the job is `failed` with "Processing ended unexpectedly"             |
+| Database down ([flow 5](#5-the-database-goes-down-during-an-upload-2026-12-23))                | Stop Postgres, then upload                                                | "The service is temporarily unavailable, try again shortly"                                 |
+| Database down mid-upload ([flow 5](#5-the-database-goes-down-during-an-upload-2026-12-23))     | Stop Postgres while a file uploads, for over 5 minutes                    | The upload shows under **Set-aside events**, and **Move back for handling** creates the job |
+| Live updates blocked                                                                           | Block `/job-events` in the browser's dev tools                            | The pages poll instead and still update                                                     |
+
+## Walkthroughs
 
 ### 1. Upload (2026-12-16)
 
@@ -79,7 +119,7 @@ Uploaded `test-fixtures/media/not-media.mp4`: 38 bytes of text with an `.mp4` na
 
 4. **The workflow's own failure** (event 41, `WorkflowExecutionFailed`): `probe: Unsupported media: …` with type `StepFailed`. The workflow recorded the step and the job in Postgres first (events 23 to 35), then failed the run with the same message. Temporal's status and the app's status agree, and the reconciler can read the message.
 5. **What on-call would ask next:**
-   - Is it one file or many? The Workflows list filtered by `ExecutionStatus = 'Failed'` and a time range. Filtering by the failing step needs the `FailedStep` search attribute (`openspec/changes/add-workflow-search-attributes`).
+   - Is it one file or many? The Workflows list filtered by `ExecutionStatus = 'Failed'` and a time range. To filter by the failing step, use `FailedStep = 'probe'` ([Find a job](./temporal-ui-tour.md#find-a-job)). This run is from before that was added, so it isn't listed.
    - Is it a bug or bad input? The failure `type` answers that: `UnsupportedMedia` is the user's file, while a `TypeError` or a timeout would be ours.
    - Would a retry help? No: **Reset** replays from an earlier event on the same input, and the input is the same bad file. Reset is for runs that failed because of a bug that's since been fixed.
 
@@ -178,3 +218,22 @@ With the same job waiting for review, terminated its run with `temporal workflow
 - **UX-16: the upload's promise is never corrected.** The form says processing will start shortly, no row appears, and nothing points to the set-aside page. The user would probably upload the file again and end up with two jobs. A "waiting to start" row (the idea in UX-2) would also cover this.
 - **UX-17: set-aside events are hard to recognise.** The list shows `uploads/1b708b74-…`. The file name is stored with the upload in S3.
 - **UX-18: an outage looks like being signed out.** Found while checking the UX-15 fix. A reload needs a token refresh, and the web app treats any failed refresh as an ended sign-in. The session is still valid: reloading after the outage signs the user straight back in. _Idea:_ only a `401` ends the session; anything else shows an error with a retry. _Where:_ `refresh()` in `apps/web/src/auth/session.ts`.
+
+### 6. Review a job (2026-12-23)
+
+Uploaded `clip.mp4` and reviewed it from its job page.
+
+1. The **Review** panel holds the HLS stream, the preview and the thumbnail, with the note and the two buttons under them, so the decision sits next to what it's about.
+2. **Reject** with an empty note: "A note is required to reject" appears under the field, which gets a red outline. Nothing is sent.
+3. **Approve**: within a second the panel is replaced by "Approved on …", `QC review` turns green in the graph, and the job is `succeeded`.
+
+**Works well**
+
+- The note error appears where the fix is, and goes away as soon as you type.
+- The time a job waited for its reviewer is shown on the `QC review` step (43.7 s here).
+- A job ID that doesn't exist gets its own page ("Job not found") with a link back to the list.
+
+**Issues**
+
+- **UX-19: the outputs reload after a decision.** The players and the thumbnail go blank and load again, losing the playback position. They're inside the review panel before the decision and outside it after, so React builds them again. _Where:_ `apps/web/src/pages/_signed-in/jobs/$jobId/index.tsx`.
+- **UX-20: "Failed to fetch" when the API can't be reached.** Seen when the API restarted just as **Upload** was clicked. It's the browser's own wording, and it doesn't say that trying again will help (it did). The UX-15 fix covers an API that answers without its database, not one that doesn't answer at all. _Where:_ `apps/web/src/api/http.ts`.

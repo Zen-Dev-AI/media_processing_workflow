@@ -3,6 +3,9 @@ import {
   fromTemporaryCredentials,
 } from '@aws-sdk/credential-providers';
 
+import type { ConfigService } from '@nestjs/config';
+import type { EnvConfig } from '../config/env.schema.js';
+
 export type AwsCredentialsProvider = ReturnType<typeof fromNodeProviderChain>;
 
 export interface AwsCredentialsOptions {
@@ -42,4 +45,21 @@ export function awsCredentials(
     masterCredentials: source,
     clientConfig: { region: options.region },
   });
+}
+
+/** Region and credentials for any of the worker's AWS clients, from env. */
+export function awsClientOptions(config: ConfigService<EnvConfig, true>): {
+  region: string;
+  credentials: AwsCredentialsProvider;
+} {
+  const region = config.get('AWS_REGION', { infer: true });
+  return {
+    region,
+    credentials: awsCredentials({
+      region,
+      roleArn: config.get('AWS_ROLE_ARN', { infer: true }),
+      roleSessionName: config.get('AWS_ROLE_SESSION_NAME', { infer: true }),
+      profile: config.get('AWS_PROFILE', { infer: true }),
+    }),
+  };
 }

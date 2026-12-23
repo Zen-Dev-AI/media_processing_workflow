@@ -22,6 +22,7 @@ import type {
   JobActivities,
   ReconcileActivitiesApi,
 } from '../activities/activities.js';
+import { CaptionsActivities } from '../activities/captions.activities.js';
 import { JobStatusActivities } from '../activities/job-status.activities.js';
 import { MediaActivities } from '../activities/media.activities.js';
 import { OutputActivities } from '../activities/output.activities.js';
@@ -33,6 +34,7 @@ import {
 } from '../reconcile/reconcile-schedule.js';
 import { ReconcileActivities } from '../reconcile/reconcile.activities.js';
 import { removeStaleWorkDirs } from '../activities/work-dir.js';
+import { assertSearchAttributesRegistered } from './search-attributes-check.js';
 import { TEMPORAL_CLIENT } from './temporal-client.module.js';
 
 /**
@@ -55,12 +57,15 @@ export class TemporalWorkerService
     private readonly jobStatus: JobStatusActivities,
     private readonly media: MediaActivities,
     private readonly outputs: OutputActivities,
+    private readonly captions: CaptionsActivities,
     private readonly reconcile: ReconcileActivities,
     @Inject(TEMPORAL_CLIENT) private readonly client: Client,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
     installRuntime(this.logger);
+
+    await assertSearchAttributesRegistered(this.client);
 
     const removed = await removeStaleWorkDirs();
     if (removed > 0) {
@@ -165,6 +170,9 @@ export class TemporalWorkerService
       createPreview: this.outputs.createPreview.bind(this.outputs),
       createHlsRendition: this.outputs.createHlsRendition.bind(this.outputs),
       writeHlsPlaylist: this.outputs.writeHlsPlaylist.bind(this.outputs),
+      startCaptions: this.captions.startCaptions.bind(this.captions),
+      checkCaptions: this.captions.checkCaptions.bind(this.captions),
+      finishCaptions: this.captions.finishCaptions.bind(this.captions),
       findUnfinishedJobs: this.reconcile.findUnfinishedJobs.bind(
         this.reconcile,
       ),

@@ -103,6 +103,8 @@ export const jobs = pgTable(
     sourceSizeBytes: bigint('source_size_bytes', { mode: 'number' }).notNull(),
     sourceContentType: text('source_content_type').notNull(),
     mediaMetadata: jsonb('media_metadata').$type<MediaMetadata>(),
+    /** Language tag of the captions, e.g. `en-US`; null without captions. */
+    captionsLanguage: varchar('captions_language', { length: 35 }),
     reviewDecision: varchar('review_decision', {
       length: 10,
     }).$type<ReviewDecision>(),

@@ -16,6 +16,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  captionsKey,
   hlsRenditionPlaylistKey,
   hlsRenditionPrefix,
   sourceKey,
@@ -24,6 +25,7 @@ import {
 import { S3_CLIENT } from '../aws/s3.module.js';
 import type { EnvConfig } from '../config/env.schema.js';
 import {
+  CAPTIONS_CONTENT_TYPE,
   type DownloadOptions,
   HLS_PLAYLIST_CONTENT_TYPE,
   HLS_SEGMENT_CONTENT_TYPE,
@@ -183,6 +185,22 @@ export class S3MediaStorage implements MediaStorage {
       hlsRenditionPlaylistKey(jobId, rendition),
       join(dir, 'index.m3u8'),
       HLS_PLAYLIST_CONTENT_TYPE,
+    );
+  }
+
+  async storeCaptions(jobId: string, fromKey: string): Promise<void> {
+    if (!fromKey.startsWith(`jobs/${jobId}/analysis/`)) {
+      throw new Error(`Not an analysis file of job ${jobId}`);
+    }
+    await this.s3.send(
+      new CopyObjectCommand({
+        CopySource: `${this.mediaBucket}/${fromKey}`,
+        Bucket: this.mediaBucket,
+        Key: captionsKey(jobId),
+        // The service's own type may not be one browsers accept for a track.
+        MetadataDirective: 'REPLACE',
+        ContentType: CAPTIONS_CONTENT_TYPE,
+      }),
     );
   }
 

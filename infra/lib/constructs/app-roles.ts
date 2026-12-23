@@ -118,13 +118,19 @@ export interface WorkerRoleProps {
   readonly trust: AppRoleTrust;
   readonly ingestBucket: IBucket;
   readonly mediaBucket: IBucket;
+  /** Where analysis services report that a job has ended (add-captions D2). */
+  readonly analysisQueue: IQueue;
+  /** Prefix of this stage's analysis job names, without the trailing `-`. */
+  readonly analysisJobPrefix: string;
 }
 
 export class WorkerRole extends Role {
   constructor(scope: Construct, id: string, props: WorkerRoleProps) {
+    const { account, region, partition } = Stack.of(scope);
     super(scope, id, {
       assumedBy: trustedPrincipal(scope, props.trust),
-      description: 'Media worker: move uploads into job storage and read them',
+      description:
+        'Media worker: move uploads into job storage, read them and have them analysed',
       inlinePolicies: {
         access: new PolicyDocument({
           statements: [
@@ -150,6 +156,25 @@ export class WorkerRole extends Role {
               'ReportMissingJobFiles',
               props.mediaBucket,
               JOBS_PREFIX,
+            ),
+            // Only this stage's jobs: names are account-wide. Transcribe
+            // reads and writes S3 with the caller's own access, so it gets
+            // no role of its own (add-captions D7).
+            allow(
+              'TranscribeJobAudio',
+              [
+                'transcribe:StartTranscriptionJob',
+                'transcribe:GetTranscriptionJob',
+                'transcribe:DeleteTranscriptionJob',
+              ],
+              [
+                `arn:${partition}:transcribe:${region}:${account}:transcription-job/${props.analysisJobPrefix}-*`,
+              ],
+            ),
+            allow(
+              'ReceiveAnalysisEvents',
+              ['sqs:ReceiveMessage', 'sqs:DeleteMessage'],
+              [props.analysisQueue.queueArn],
             ),
           ],
         }),

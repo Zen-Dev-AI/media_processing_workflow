@@ -38,6 +38,10 @@
     "./job-events": {
       "types": "./dist/job-events.d.ts",
       "import": "./dist/job-events.js"
+    },
+    "./workflow-attributes": {
+      "types": "./dist/workflow-attributes.d.ts",
+      "import": "./dist/workflow-attributes.js"
     }
   },
   "scripts": {

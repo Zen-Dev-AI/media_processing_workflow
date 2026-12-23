@@ -3,6 +3,7 @@ import { HttpMethods } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 import { STAGES, type StageName } from '../config/stages.js';
+import { AnalysisEvents } from '../constructs/analysis-events.js';
 import { ApiLoadBalancer } from '../constructs/api-load-balancer.js';
 import { ApiRole, WorkerRole } from '../constructs/app-roles.js';
 import { type AppImages, AppServices } from '../constructs/app-services.js';
@@ -42,6 +43,7 @@ export interface DeployedStageParts {
 export class MediaIngestionStack extends Stack {
   readonly ingest: UploadIngestion;
   readonly mediaBucket: PrivateBucket;
+  readonly analysis: AnalysisEvents;
   readonly apiRole: ApiRole;
   readonly workerRole: WorkerRole;
   /**
@@ -101,6 +103,13 @@ export class MediaIngestionStack extends Stack {
       ],
     });
 
+    // Analysis jobs and their events are account-wide, so the stack's name
+    // marks which stage they belong to (add-captions D2).
+    const analysisJobPrefix = this.stackName;
+    this.analysis = new AnalysisEvents(this, 'Analysis', {
+      jobPrefix: analysisJobPrefix,
+    });
+
     // Local stages: the developer's sign-in assumes the roles. Deployed: ECS
     // tasks do (add-staging-stage D5). Same permissions either way.
     const trust = config.deployed ? 'ecs-tasks' : 'account';
@@ -115,6 +124,8 @@ export class MediaIngestionStack extends Stack {
       trust,
       ingestBucket: this.ingest.bucket,
       mediaBucket: this.mediaBucket,
+      analysisQueue: this.analysis.queue,
+      analysisJobPrefix,
     });
 
     if (config.deployed && entry && props.deployedApp) {
@@ -135,6 +146,8 @@ export class MediaIngestionStack extends Stack {
         ingestQueueUrl: this.ingest.queue.queueUrl,
         ingestDlqUrl: this.ingest.deadLetterQueue.queueUrl,
         mediaBucketName: this.mediaBucket.bucketName,
+        analysisEventsQueueUrl: this.analysis.queue.queueUrl,
+        analysisJobPrefix,
       });
       this.deployed = { ...entry, database, services };
       // Printed by `pnpm infra:deploy staging` (add-staging-stage D10).
@@ -147,6 +160,8 @@ export class MediaIngestionStack extends Stack {
       MediaBucketName: this.mediaBucket.bucketName,
       IngestQueueUrl: this.ingest.queue.queueUrl,
       IngestDlqUrl: this.ingest.deadLetterQueue.queueUrl,
+      AnalysisEventsQueueUrl: this.analysis.queue.queueUrl,
+      AnalysisJobPrefix: analysisJobPrefix,
       ApiRoleArn: this.apiRole.roleArn,
       WorkerRoleArn: this.workerRole.roleArn,
     };

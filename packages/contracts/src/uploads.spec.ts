@@ -7,9 +7,11 @@ import {
   MAX_UPLOAD_BYTES,
   outputsPrefix,
   parseUploadKey,
+  captionsKey,
   previewKey,
   SetAsideEventsResponseSchema,
   sourceKey,
+  transcribeOutputPrefix,
   thumbnailKey,
   uploadKey,
 } from './uploads.js';
@@ -119,6 +121,7 @@ describe('output keys', () => {
     expect(outputsPrefix(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/`);
     expect(thumbnailKey(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/thumbnail.jpg`);
     expect(previewKey(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/preview.mp4`);
+    expect(captionsKey(JOB_ID)).toBe(`jobs/${JOB_ID}/outputs/captions.vtt`);
     expect(hlsMasterPlaylistKey(JOB_ID)).toBe(
       `jobs/${JOB_ID}/outputs/hls/master.m3u8`,
     );
@@ -132,6 +135,9 @@ describe('output keys', () => {
 
   it('never overlaps the source key', () => {
     expect(sourceKey(JOB_ID).startsWith(outputsPrefix(JOB_ID))).toBe(false);
+    expect(
+      transcribeOutputPrefix(JOB_ID).startsWith(outputsPrefix(JOB_ID)),
+    ).toBe(false);
   });
 });
 

@@ -98,17 +98,19 @@ Both answer `429`. The counters are in process memory, so with several API insta
 
 Each app runs under its own IAM role, with every permission written out by hand rather than with CDK's `grant*` helpers, which grant broader wildcards (`s3:GetObject*`, `s3:List*`). The statements are pinned by template tests (`infra/test/`) and verified against real AWS by `pnpm infra:check-access` (_aws-environment D4, D9_).
 
-| Role         | Statement                         | Actions                                                                                                     | Resource                 |
-| ------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `ApiRole`    | `SignAndInspectUploads`           | `s3:PutObject`, `s3:GetObject`                                                                              | `ingest/uploads/*`       |
-|              | `ReportMissingUploads`            | `s3:ListBucket` (only under `uploads/`)                                                                     | ingest bucket            |
-|              | `ReceiveUploadEvents`             | `sqs:ReceiveMessage`, `sqs:DeleteMessage`                                                                   | upload event queue       |
-|              | `ReadJobOutputs`                  | `s3:GetObject`                                                                                              | `media/jobs/*/outputs/*` |
-|              | `InspectAndRedriveSetAsideEvents` | `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes`, `StartMessageMoveTask`, `ListMessageMoveTasks` | dead-letter queue        |
-|              | `ReturnSetAsideEvents`            | `sqs:SendMessage`                                                                                           | upload event queue       |
-| `WorkerRole` | read and remove uploads           | `s3:GetObject`, `s3:DeleteObject`                                                                           | `ingest/uploads/*`       |
-|              | write and read job files          | `s3:PutObject`, `s3:GetObject`                                                                              | `media/jobs/*`           |
-|              | 404 instead of 403                | `s3:ListBucket` under each prefix                                                                           | both buckets             |
+| Role         | Statement                             | Actions                                                                                                     | Resource                    |
+| ------------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `ApiRole`    | `SignAndInspectUploads`               | `s3:PutObject`, `s3:GetObject`                                                                              | `ingest/uploads/*`          |
+|              | `ReportMissingUploads`                | `s3:ListBucket` (only under `uploads/`)                                                                     | ingest bucket               |
+|              | `ReceiveUploadEvents`                 | `sqs:ReceiveMessage`, `sqs:DeleteMessage`                                                                   | upload event queue          |
+|              | `ReadJobOutputs`                      | `s3:GetObject`                                                                                              | `media/jobs/*/outputs/*`    |
+|              | `InspectAndRedriveSetAsideEvents`     | `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes`, `StartMessageMoveTask`, `ListMessageMoveTasks` | dead-letter queue           |
+|              | `ReturnSetAsideEvents`                | `sqs:SendMessage`                                                                                           | upload event queue          |
+| `WorkerRole` | read and remove uploads               | `s3:GetObject`, `s3:DeleteObject`                                                                           | `ingest/uploads/*`          |
+|              | write and read job files              | `s3:PutObject`, `s3:GetObject`                                                                              | `media/jobs/*`              |
+|              | 404 instead of 403                    | `s3:ListBucket` under each prefix                                                                           | both buckets                |
+|              | start, read and delete transcriptions | `transcribe:StartTranscriptionJob`, `GetTranscriptionJob`, `DeleteTranscriptionJob`                         | jobs named `<stack name>-*` |
+|              | receive analysis events               | `sqs:ReceiveMessage`, `sqs:DeleteMessage`                                                                   | analysis events queue       |
 
 What to notice:
 

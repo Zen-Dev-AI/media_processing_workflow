@@ -26,7 +26,7 @@ The cost is two systems that can drift apart: a run can end while its job still 
 erDiagram
   users ||--o{ refresh_tokens : "has sign-ins"
   users |o--o{ jobs : "reviewed (reviewed_by)"
-  jobs ||--|{ job_steps : "has exactly 9 steps once running"
+  jobs ||--|{ job_steps : "has exactly 10 steps once running"
 
   users {
     uuid id PK
@@ -57,6 +57,7 @@ erDiagram
     bigint source_size_bytes
     text source_content_type
     jsonb media_metadata "set by probe"
+    varchar captions_language "set by captions, e.g. en-US"
     varchar review_decision "approve or reject"
     text review_note
     timestamptz reviewed_at
@@ -137,7 +138,7 @@ The step records could have been a `steps` JSONB array on `jobs`. That was rejec
 
 - **Concurrent writers.** Up to four transcodes report progress at the same time. With one JSON document per job, every progress write would rewrite the same row and race to read, modify and write the array. With one row per step, each writer updates its own row and there is nothing to merge.
 - **Simple guards.** "This step is not final, and neither is its job" is a plain `WHERE` on one row ([Consistency](06-consistency-and-idempotency.md#guarded-writes-state-machines-in-sql)).
-- **A natural key.** `PRIMARY KEY (job_id, name)` makes creating the rows idempotent: `markRunning` inserts all nine with `ON CONFLICT DO NOTHING`, so a retried activity cannot duplicate them.
+- **A natural key.** `PRIMARY KEY (job_id, name)` makes creating the rows idempotent: `markRunning` inserts all ten with `ON CONFLICT DO NOTHING`, so a retried activity cannot duplicate them.
 
 The rows exist only once a job is running. A job that failed to start, or one created before the step graph existed, has no steps, and the API returns `steps: []`.
 

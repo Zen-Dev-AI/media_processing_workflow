@@ -24,7 +24,7 @@ flowchart LR
 
 - The browser uploads **straight to S3** with a narrow signed form; the API never touches file bytes.
 - S3 → SQS → API creates the job **once** and starts **one** workflow run, whose ID is the job ID.
-- A **Temporal** workflow runs 9 steps: promote, probe, thumbnail, preview, 3 HLS renditions, playlist, then waits for a QC decision for as long as it takes.
+- A **Temporal** workflow runs 10 steps: promote, probe, thumbnail, preview, 3 HLS renditions, playlist, captions, then waits for a QC decision for as long as it takes.
 - **Postgres is the source of truth** the UI reads. Database triggers announce every change, and the API pushes "job X changed" over SSE.
 
 ## 4. Key decisions and trade-offs (90 s)
@@ -45,7 +45,7 @@ flowchart LR
 
 ## 6. Results, with numbers (30 s)
 
-- Works end to end: upload → 9 steps → review → HLS playback, with live status and readable errors on every step.
+- Works end to end: upload → 10 steps → review → HLS playback, with live status and readable errors on every step.
 - **683 unit and integration tests** (real SQL on PGlite, real ffmpeg, Temporal's time-skipping server) and **45 Playwright e2e tests** against a real AWS stage.
 - Estimates, not measured yet: 1,000 uploads a day of 5-minute 1080p is ~200 GB in, ~400 GB of outputs, ~13 vCPUs busy on average (~50 at peak) and ~650 small database writes per job. Load tests with k6 are next; **replace these with measured numbers when I have them**.
 
