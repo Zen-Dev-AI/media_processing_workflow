@@ -69,13 +69,19 @@ Analysis steps SHALL NOT count as output steps for `qc_review`: it SHALL wait fo
 
 ### Requirement: Captions are shown in the players
 
-The job page SHALL offer the job's captions, labelled with their language, in both the preview player and the HLS player when the job has captions.
+The job page SHALL offer the job's captions, labelled with their language, in both the preview player and the HLS player when the job has captions. For an audio-only file, which has no picture to show them on, it SHALL show the current caption under the player.
 
 #### Scenario: Turn captions on
 
 - **GIVEN** a succeeded job for a video file whose `captions` step succeeded
 - **WHEN** a signed-in user opens its page and turns captions on in the preview or the HLS player
 - **THEN** the captions show in time with the speech, labelled with their language
+
+#### Scenario: Audio-only file plays
+
+- **GIVEN** a succeeded job for an audio-only file whose `captions` step succeeded
+- **WHEN** a signed-in user plays its preview
+- **THEN** the current caption shows under the player in time with the speech, labelled with its language
 
 #### Scenario: No captions
 

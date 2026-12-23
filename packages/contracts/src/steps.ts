@@ -16,6 +16,7 @@ export const STEP_NAMES = [
   'hls_720p',
   'hls_1080p',
   'hls_playlist',
+  'captions',
   'qc_review',
 ] as const;
 export type StepName = (typeof STEP_NAMES)[number];
@@ -67,14 +68,28 @@ export const OUTPUT_STEPS = [
   ...HLS_RENDITIONS.map((r) => r.step),
 ] as const satisfies readonly StepName[];
 
+/**
+ * Steps a managed AWS service does while the workflow waits for its event
+ * (add-captions D5). They inform the reviewer: a failed one is recorded, but
+ * never fails the job.
+ */
+export const ANALYSIS_STEPS = [
+  'captions',
+] as const satisfies readonly StepName[];
+
+/** Longest source that gets captions: Transcribe refuses longer audio. */
+export const CAPTIONS_MAX_DURATION_SECONDS = 60 * 60;
+
 /** `[from, to]`: `to` starts only after `from` has ended. */
 export const STEP_EDGES: readonly (readonly [StepName, StepName])[] = [
   ['promote', 'probe'],
   ...OUTPUT_STEPS.map((step) => ['probe', step] as const),
   ...HLS_RENDITIONS.map((r) => [r.step, 'hls_playlist'] as const),
+  ['preview', 'captions'],
   ['thumbnail', 'qc_review'],
   ['preview', 'qc_review'],
   ['hls_playlist', 'qc_review'],
+  ['captions', 'qc_review'],
 ];
 
 /** How each step is named in the UI. */
@@ -87,5 +102,6 @@ export const STEP_LABELS: Readonly<Record<StepName, string>> = {
   hls_720p: 'HLS 720p',
   hls_1080p: 'HLS 1080p',
   hls_playlist: 'HLS playlist',
+  captions: 'Captions',
   qc_review: 'QC review',
 };

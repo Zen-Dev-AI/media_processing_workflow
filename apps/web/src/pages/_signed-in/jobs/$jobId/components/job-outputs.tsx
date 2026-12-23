@@ -1,5 +1,8 @@
 import type { JobOutputs as Outputs } from '@repo/contracts/jobs';
+import { captionsTrack } from '../lib/captions';
 import { useStableUrl } from '../lib/stable-url';
+import { AudioPlayer } from './audio-player';
+import { CaptionsTrack } from './captions-track';
 import { HlsPlayer } from './hls-player';
 
 /**
@@ -11,6 +14,8 @@ export function JobOutputs({ outputs }: { outputs: Outputs }) {
   const { preview, hlsMasterPath } = outputs;
   const thumbnailUrl = useStableUrl(outputs.thumbnailUrl);
   const previewUrl = useStableUrl(preview?.url ?? null);
+  const captionsUrl = useStableUrl(outputs.captions?.url ?? null);
+  const captions = captionsTrack(outputs.captions, captionsUrl);
   if (!thumbnailUrl && !preview && !hlsMasterPath) {
     return null;
   }
@@ -19,26 +24,24 @@ export function JobOutputs({ outputs }: { outputs: Outputs }) {
     <div className="grid gap-6 md:grid-cols-2">
       {hlsMasterPath && (
         <Output title="Stream (HLS)" className="md:col-span-2">
-          <HlsPlayer masterPath={hlsMasterPath} />
+          <HlsPlayer masterPath={hlsMasterPath} captions={captions} />
         </Output>
       )}
       {preview && (
         <Output title="Preview">
           {preview.contentType.startsWith('audio/') ? (
-            <audio
-              data-testid="job-preview"
-              controls
-              src={previewUrl ?? undefined}
-              className="w-full"
-            />
+            <AudioPlayer src={previewUrl ?? undefined} captions={captions} />
           ) : (
             <video
               data-testid="job-preview"
               controls
               playsInline
+              crossOrigin="anonymous"
               src={previewUrl ?? undefined}
               className="aspect-video w-full rounded-lg bg-black"
-            />
+            >
+              <CaptionsTrack captions={captions} />
+            </video>
           )}
         </Output>
       )}

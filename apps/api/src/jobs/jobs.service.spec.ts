@@ -194,14 +194,16 @@ describe('JobsService', () => {
       'probe',
       'thumbnail',
       'preview',
+      'captions',
       'hls_360p',
       'hls_playlist',
       'qc_review',
     );
 
-    it('returns a succeeded video job with its 9 steps in step order and its output links', async () => {
+    it('returns a succeeded video job with its 10 steps in step order and its output links', async () => {
       const job = await insertJob(testDb.db, {
         status: 'succeeded',
+        captionsLanguage: 'en-US',
         mediaMetadata: metadata,
       });
       // Inserted out of order: the response is in step order anyway.
@@ -240,6 +242,10 @@ describe('JobsService', () => {
           contentType: 'video/mp4',
         },
         hlsMasterPath: `/jobs/${job.id}/hls/master.m3u8`,
+        captions: {
+          url: `https://media.example/jobs/${job.id}/outputs/captions.vtt?ttl=3600`,
+          language: 'en-US',
+        },
       });
     });
 
@@ -283,6 +289,7 @@ describe('JobsService', () => {
         thumbnailUrl: expect.stringContaining('thumbnail.jpg') as string,
         preview: null,
         hlsMasterPath: null,
+        captions: null,
       });
       expect(result.job.steps.find((s) => s.name === 'hls_360p')).toMatchObject(
         {
@@ -305,6 +312,7 @@ describe('JobsService', () => {
         thumbnailUrl: null,
         preview: null,
         hlsMasterPath: null,
+        captions: null,
       });
     });
 

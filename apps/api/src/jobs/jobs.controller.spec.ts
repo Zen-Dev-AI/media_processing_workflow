@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { TokenService } from '@nestjs/authentication';
 import type { INestApplication } from '@nestjs/common';
+import { STEP_NAMES } from '@repo/contracts/steps';
 import { jobs, sql } from '@repo/db';
 import { createTestDb, type TestDb } from '@repo/db/testing';
 import { vi } from 'vitest';
@@ -158,7 +159,7 @@ describe('JobsController', () => {
         };
       };
       expect(body.job.id).toBe(job.id);
-      expect(body.job.steps).toHaveLength(9);
+      expect(body.job.steps).toHaveLength(STEP_NAMES.length);
       expect(body.job.outputs.thumbnailUrl).toContain('thumbnail.jpg');
     });
 

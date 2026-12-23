@@ -2,7 +2,7 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../config/env.schema.js';
-import { awsCredentials } from './aws-credentials.js';
+import { awsClientOptions } from './aws-credentials.js';
 
 export const S3_CLIENT = Symbol('S3_CLIENT');
 
@@ -17,20 +17,8 @@ type Config = ConfigService<EnvConfig, true>;
     {
       provide: S3_CLIENT,
       inject: [ConfigService],
-      useFactory: (config: Config): S3Client => {
-        const region = config.get('AWS_REGION', { infer: true });
-        return new S3Client({
-          region,
-          credentials: awsCredentials({
-            region,
-            roleArn: config.get('AWS_ROLE_ARN', { infer: true }),
-            roleSessionName: config.get('AWS_ROLE_SESSION_NAME', {
-              infer: true,
-            }),
-            profile: config.get('AWS_PROFILE', { infer: true }),
-          }),
-        });
-      },
+      useFactory: (config: Config): S3Client =>
+        new S3Client(awsClientOptions(config)),
     },
   ],
   exports: [S3_CLIENT],

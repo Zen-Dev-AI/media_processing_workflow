@@ -4,6 +4,7 @@ import processingSource from './processing.ts?raw';
 // oxlint-disable-next-line import/default -- as above.
 import stepsSource from './steps.ts?raw';
 import {
+  ANALYSIS_STEPS,
   HLS_RENDITIONS,
   OUTPUT_STEPS,
   STEP_EDGES,
@@ -63,7 +64,17 @@ describe('the step graph', () => {
       ['thumbnail', 'qc_review'],
       ['preview', 'qc_review'],
       ['hls_playlist', 'qc_review'],
+      ['captions', 'qc_review'],
     ]);
+  });
+
+  it('runs analysis steps on the preview, before the review', () => {
+    for (const step of ANALYSIS_STEPS) {
+      expect(STEP_EDGES).toContainEqual(['preview', step]);
+      expect(STEP_EDGES).toContainEqual([step, 'qc_review']);
+      // A failed output step fails the job; a failed analysis step doesn't.
+      expect(OUTPUT_STEPS).not.toContain(step);
+    }
   });
 
   it('has a rendition for every hls_* rendition step', () => {

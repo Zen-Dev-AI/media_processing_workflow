@@ -57,6 +57,13 @@
       "when": 1797376801990,
       "tag": "0007_harden_for_growth",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798055326629,
+      "tag": "0008_captions_language",
+      "breakpoints": true
     }
   ]
 }

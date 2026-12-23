@@ -291,6 +291,32 @@ describe('S3MediaStorage outputs', () => {
     );
   });
 
+  it('copies an analysis file to the captions output, as WebVTT', async () => {
+    const { storage, sent } = createStorage();
+
+    await storage.storeCaptions(
+      JOB_ID,
+      `jobs/${JOB_ID}/analysis/transcribe/x.vtt`,
+    );
+
+    expect((sent[0] as CopyObjectCommand).input).toEqual({
+      CopySource: `media/jobs/${JOB_ID}/analysis/transcribe/x.vtt`,
+      Bucket: 'media',
+      Key: `jobs/${JOB_ID}/outputs/captions.vtt`,
+      MetadataDirective: 'REPLACE',
+      ContentType: 'text/vtt; charset=utf-8',
+    });
+  });
+
+  it("refuses captions from outside the job's analysis files", async () => {
+    const { storage, sent } = createStorage();
+
+    await expect(
+      storage.storeCaptions(JOB_ID, 'jobs/other/analysis/x.vtt'),
+    ).rejects.toThrow('Not an analysis file');
+    expect(sent).toEqual([]);
+  });
+
   it('refuses a rendition folder without segments or playlist', async () => {
     const { storage, sent } = createStorage();
     await writeFile(join(dir, 'index.m3u8'), '#EXTM3U');

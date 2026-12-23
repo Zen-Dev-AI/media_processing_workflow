@@ -58,6 +58,7 @@ function setup() {
     putOutputFile: vi.fn(async () => {}),
     putOutputText: vi.fn(async () => {}),
     putHlsRendition: vi.fn(async () => {}),
+    storeCaptions: vi.fn(async () => {}),
   } satisfies MediaStorage;
   const probe = { probe: vi.fn(async () => METADATA) } satisfies MediaProbe;
   const activities = new MediaActivities(

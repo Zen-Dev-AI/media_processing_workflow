@@ -39,6 +39,10 @@ function jobDetail(): JobDetail {
         contentType: 'video/mp4',
       },
       hlsMasterPath: `/jobs/${JOB_ID}/hls/master.m3u8`,
+      captions: {
+        url: 'https://media.example/captions.vtt?sig=1',
+        language: 'en-US',
+      },
     },
   };
 }
@@ -52,7 +56,12 @@ describe('JobDetailSchema', () => {
     const job = {
       ...jobDetail(),
       steps: [],
-      outputs: { thumbnailUrl: null, preview: null, hlsMasterPath: null },
+      outputs: {
+        thumbnailUrl: null,
+        preview: null,
+        hlsMasterPath: null,
+        captions: null,
+      },
     };
     expect(JobDetailSchema.safeParse(job).success).toBe(true);
   });

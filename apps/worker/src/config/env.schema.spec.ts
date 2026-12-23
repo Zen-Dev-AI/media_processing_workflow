@@ -1,6 +1,12 @@
 import { EnvSchema } from './env.schema.js';
 
-const REQUIRED = { INGEST_BUCKET: 'ingest', MEDIA_BUCKET: 'media' };
+const BUCKETS = { INGEST_BUCKET: 'ingest', MEDIA_BUCKET: 'media' };
+const ANALYSIS = {
+  ANALYSIS_EVENTS_QUEUE_URL:
+    'https://sqs.us-east-1.amazonaws.com/111122223333/analysis',
+  ANALYSIS_JOB_PREFIX: 'MediaIngestion-dev',
+};
+const REQUIRED = { ...BUCKETS, ...ANALYSIS };
 
 describe('EnvSchema', () => {
   it('defaults the task queue, FFmpeg tools and transcode concurrency', () => {
@@ -54,5 +60,35 @@ describe('EnvSchema deployed-stage settings (add-staging-stage D4, D8)', () => {
     expect(
       EnvSchema.parse({ ...REQUIRED, TEMPORAL_API_KEY: 'key' }).TEMPORAL_TLS,
     ).toBe(true);
+  });
+});
+
+describe('EnvSchema captions settings (add-captions D7)', () => {
+  it('turns captions on by default', () => {
+    expect(EnvSchema.parse(REQUIRED)).toMatchObject({
+      CAPTIONS_ENABLED: true,
+      ...ANALYSIS,
+    });
+  });
+
+  it.each(['ANALYSIS_EVENTS_QUEUE_URL', 'ANALYSIS_JOB_PREFIX'] as const)(
+    'needs %s while captions are on, and says how to fix it',
+    (key) => {
+      const result = EnvSchema.safeParse({ ...REQUIRED, [key]: '' });
+
+      expect(result.error?.issues).toEqual([
+        expect.objectContaining({
+          path: [key],
+          message: expect.stringContaining('pnpm infra:env dev') as unknown,
+        }),
+      ]);
+    },
+  );
+
+  it('needs neither with captions off', () => {
+    expect(
+      EnvSchema.parse({ ...BUCKETS, CAPTIONS_ENABLED: 'false' })
+        .CAPTIONS_ENABLED,
+    ).toBe(false);
   });
 });

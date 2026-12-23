@@ -9,8 +9,8 @@ import type { Edge, Node } from '@xyflow/react';
 
 // The step graph never changes shape, so positions are fixed here rather
 // than computed by a layout library (design D9). Columns follow the step
-// order: promote, probe, the five output steps stacked, the HLS playlist,
-// then the review.
+// order: promote, probe, the five output steps stacked, the captions and the
+// HLS playlist, then the review.
 
 const COLUMN = 230;
 const ROW = 100;
@@ -26,6 +26,7 @@ export const STEP_LAYOUT: Readonly<Record<StepName, { x: number; y: number }>> =
     hls_720p: { x: 2 * COLUMN, y: 3 * ROW },
     hls_1080p: { x: 2 * COLUMN, y: 4 * ROW },
     hls_playlist: { x: 3 * COLUMN, y: 3 * ROW },
+    captions: { x: 3 * COLUMN, y: ROW },
     qc_review: { x: 4 * COLUMN, y: 2 * ROW },
   };
 

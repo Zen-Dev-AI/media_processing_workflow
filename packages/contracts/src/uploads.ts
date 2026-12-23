@@ -101,6 +101,19 @@ export function hlsMasterPlaylistKey(jobId: string): string {
   return `${outputsPrefix(jobId)}hls/master.m3u8`;
 }
 
+/** WebVTT subtitles of the job's speech. */
+export function captionsKey(jobId: string): string {
+  return `${outputsPrefix(jobId)}captions.vtt`;
+}
+
+/**
+ * Where Transcribe writes its own files, ending in `/`. Outside `outputs/`,
+ * so the API can't read them (add-captions D4).
+ */
+export function transcribeOutputPrefix(jobId: string): string {
+  return `jobs/${jobId}/analysis/transcribe/`;
+}
+
 /** Folder of one HLS rendition (e.g. `360p`), ending in `/`; its segments live here. */
 export function hlsRenditionPrefix(jobId: string, rendition: string): string {
   return `${outputsPrefix(jobId)}hls/${rendition}/`;

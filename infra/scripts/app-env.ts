@@ -12,6 +12,8 @@ const REQUIRED_OUTPUTS = [
   'MediaBucketName',
   'IngestQueueUrl',
   'IngestDlqUrl',
+  'AnalysisEventsQueueUrl',
+  'AnalysisJobPrefix',
   'ApiRoleArn',
   'WorkerRoleArn',
 ] as const;
@@ -65,6 +67,8 @@ export function appEnvFor(
       AWS_ROLE_ARN: get('WorkerRoleArn'),
       INGEST_BUCKET: get('IngestBucketName'),
       MEDIA_BUCKET: get('MediaBucketName'),
+      ANALYSIS_EVENTS_QUEUE_URL: get('AnalysisEventsQueueUrl'),
+      ANALYSIS_JOB_PREFIX: get('AnalysisJobPrefix'),
     },
   };
 }

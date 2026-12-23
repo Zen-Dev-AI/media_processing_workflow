@@ -18,7 +18,7 @@ import {
   type Step,
 } from '@repo/contracts/jobs';
 import { STEP_NAMES, type StepName } from '@repo/contracts/steps';
-import { previewKey, thumbnailKey } from '@repo/contracts/uploads';
+import { captionsKey, previewKey, thumbnailKey } from '@repo/contracts/uploads';
 import {
   type Database,
   desc,
@@ -178,6 +178,13 @@ export class JobsService {
       hlsMasterPath: succeeded.has('hls_playlist')
         ? `/jobs/${job.id}/hls/master.m3u8`
         : null,
+      captions:
+        succeeded.has('captions') && job.captionsLanguage
+          ? {
+              url: await sign(captionsKey(job.id)),
+              language: job.captionsLanguage,
+            }
+          : null,
     };
   }
 }

@@ -10,6 +10,7 @@ import {
   transcodeTaskQueue,
 } from '@repo/contracts/processing';
 import {
+  CAPTIONS_MAX_DURATION_SECONDS,
   HLS_RENDITIONS,
   STEP_LABELS,
   STEP_NAMES,
@@ -32,10 +33,12 @@ import {
   workflowInfo,
 } from '@temporalio/workflow';
 import type {
+  CaptionsActivitiesApi,
   JobStatusActivitiesApi,
   MediaActivitiesApi,
   OutputActivitiesApi,
 } from '../activities/activities.js';
+import { analysisJobs, type AwaitAnalysisJob } from './analysis.js';
 import { planOutputs } from './plan.js';
 import { reviewRefusal } from './review-gate.js';
 
@@ -88,6 +91,18 @@ const { writeHlsPlaylist } = proxyActivities<
   startToCloseTimeout: '1 minute',
   retry: { maximumAttempts: 5, initialInterval: '1 second' },
 });
+
+// Calls to the analysis services (add-captions D2): each only starts, reads or
+// stores a service job, so they are short; the workflow does the waiting.
+const { startCaptions, checkCaptions, finishCaptions } =
+  proxyActivities<CaptionsActivitiesApi>({
+    startToCloseTimeout: '1 minute',
+    retry: {
+      maximumAttempts: 3,
+      initialInterval: '2 seconds',
+      backoffCoefficient: 2,
+    },
+  });
 
 // Status writes: cheap and safe to repeat, so they retry until they succeed;
 // a database outage only delays the status instead of leaving the job
@@ -153,6 +168,8 @@ export async function processJob(
 ): Promise<ProcessJobResult> {
   const { jobId } = input;
   const info = runInfo();
+  // Before the first await, so no event is missed.
+  const awaitAnalysisJob = analysisJobs();
   // Outputs are ready: the gate accepts a decision from here on.
   let awaitingReview = false;
   // The job is `awaiting_review` in Postgres, so markReviewed's guard holds.
@@ -223,7 +240,7 @@ export async function processJob(
         value: metadata.container.durationSeconds,
       },
     );
-    await runOutputSteps(jobId, metadata, info);
+    await runOutputSteps(jobId, metadata, info, awaitAnalysisJob);
     // Open the gate first: the API may see `awaiting_review` in Postgres as
     // soon as the activity writes it, before this code runs again.
     awaitingReview = true;
@@ -283,13 +300,18 @@ async function runSourceSteps(
 /**
  * The output steps side by side. Each step's failure is recorded as soon as
  * it happens, and never stops the others (spec "Output step failures"), so
- * the job fails only once every output step has ended.
+ * the job fails only once every output step has ended. Analysis steps follow
+ * the preview and run beside the rest; they never fail the job.
  */
 async function runOutputSteps(
   jobId: string,
   metadata: MediaMetadata,
   info: RunInfo,
+  awaitAnalysisJob: AwaitAnalysisJob,
 ): Promise<void> {
+  // A run begun before captions existed has no such step, and its replay must
+  // not meet new commands. See runInfo() on when to remove this.
+  const hasCaptionsStep = patched('captions');
   const { createPreview, createHlsRendition } = transcodeActivities();
   const plan = planOutputs(metadata);
   await recordSkipped(jobId, plan.skipped);
@@ -336,6 +358,18 @@ async function runOutputSteps(
     );
   }
 
+  async function previewThenCaptions(): Promise<void> {
+    const made = await run('preview', () =>
+      createPreview.executeWithOptions({ summary: STEP_LABELS.preview }, [
+        jobId,
+        metadata,
+      ]),
+    );
+    if (hasCaptionsStep) {
+      await runCaptions(jobId, made, metadata, awaitAnalysisJob);
+    }
+  }
+
   await Promise.allSettled([
     run('thumbnail', () =>
       createThumbnail.executeWithOptions({ summary: STEP_LABELS.thumbnail }, [
@@ -343,12 +377,7 @@ async function runOutputSteps(
         metadata,
       ]),
     ),
-    run('preview', () =>
-      createPreview.executeWithOptions({ summary: STEP_LABELS.preview }, [
-        jobId,
-        metadata,
-      ]),
-    ),
+    previewThenCaptions(),
     hls(),
   ]);
 
@@ -356,6 +385,51 @@ async function runOutputSteps(
   if (failed) {
     await recordSkipped(jobId, ['qc_review']);
     await failJob(jobId, failed, failures.get(failed)!, info);
+  }
+}
+
+/**
+ * Has the preview transcribed and stores the captions (add-captions D1, D5).
+ * A failure is recorded on the step and goes no further: the reviewer can
+ * judge a stream without captions.
+ */
+async function runCaptions(
+  jobId: string,
+  hasPreview: boolean,
+  metadata: MediaMetadata,
+  awaitAnalysisJob: AwaitAnalysisJob,
+): Promise<void> {
+  const duration = metadata.container.durationSeconds ?? 0;
+  if (
+    !hasPreview ||
+    metadata.audio === null ||
+    duration > CAPTIONS_MAX_DURATION_SECONDS
+  ) {
+    await recordSkipped(jobId, ['captions']);
+    return;
+  }
+  try {
+    const label = STEP_LABELS.captions;
+    const started = await startCaptions.executeWithOptions(
+      { summary: `${label}: start` },
+      [jobId],
+    );
+    if (started.disabled) {
+      await recordSkipped(jobId, ['captions']);
+      return;
+    }
+    const { providerJobId } = started;
+    await awaitAnalysisJob(providerJobId, () =>
+      checkCaptions.executeWithOptions({ summary: `${label}: check` }, [
+        providerJobId,
+      ]),
+    );
+    await finishCaptions.executeWithOptions({ summary: `${label}: store` }, [
+      jobId,
+      providerJobId,
+    ]);
+  } catch (err) {
+    await recordStepFailed(jobId, 'captions', failureMessage(err));
   }
 }
 

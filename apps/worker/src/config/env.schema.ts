@@ -34,6 +34,31 @@ function withTemporalTlsDefault<
   };
 }
 
+/** Captions need the stage's queue and job prefix (add-captions D7). */
+function requireAnalysisSettings(
+  env: {
+    CAPTIONS_ENABLED: boolean;
+    ANALYSIS_EVENTS_QUEUE_URL?: string;
+    ANALYSIS_JOB_PREFIX?: string;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (!env.CAPTIONS_ENABLED) return;
+  for (const key of [
+    'ANALYSIS_EVENTS_QUEUE_URL',
+    'ANALYSIS_JOB_PREFIX',
+  ] as const) {
+    if (env[key] === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [key],
+        message:
+          'Required while captions are on: run `pnpm infra:env dev`, or set CAPTIONS_ENABLED=false',
+      });
+    }
+  }
+}
+
 export const EnvSchema = z.preprocess(
   withDatabaseUrl,
   z
@@ -91,11 +116,30 @@ export const EnvSchema = z.preprocess(
       INGEST_BUCKET: z.string().min(1),
       /** Long-term bucket a job's source file is promoted to. */
       MEDIA_BUCKET: z.string().min(1),
+      /**
+       * Captions through Amazon Transcribe (add-captions D7). Off, the
+       * `captions` step is recorded as skipped and AWS is never asked.
+       */
+      CAPTIONS_ENABLED: z.preprocess(
+        blankAsUnset,
+        z.stringbool().default(true),
+      ),
+      /** Queue where analysis services report ended jobs; needed for captions. */
+      ANALYSIS_EVENTS_QUEUE_URL: z.preprocess(blankAsUnset, z.url().optional()),
+      /** Starts the names of this stage's analysis jobs; needed for captions. */
+      ANALYSIS_JOB_PREFIX: z.preprocess(
+        blankAsUnset,
+        z
+          .string()
+          .regex(/^[\w.-]+$/)
+          .optional(),
+      ),
       /** ffprobe binary: a name on PATH or a full path. */
       FFPROBE_PATH: z.string().min(1).default('ffprobe'),
       /** ffmpeg binary: a name on PATH or a full path. */
       FFMPEG_PATH: z.string().min(1).default('ffmpeg'),
     })
+    .superRefine(requireAnalysisSettings)
     .transform(withTemporalTlsDefault),
 );
 

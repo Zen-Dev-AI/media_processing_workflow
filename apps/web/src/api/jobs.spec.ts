@@ -33,7 +33,12 @@ const JOB = {
       errorMessage: null,
     },
   ],
-  outputs: { thumbnailUrl: null, preview: null, hlsMasterPath: null },
+  outputs: {
+    thumbnailUrl: null,
+    preview: null,
+    hlsMasterPath: null,
+    captions: null,
+  },
 };
 
 const json = (body: unknown, status = 200) =>

@@ -2,7 +2,9 @@ import Hls from 'hls.js';
 import { useEffect, useRef, useState } from 'react';
 import { session } from '~/auth/session';
 import { apiUrl } from '~/lib/config';
+import type { CaptionsTrack as Track } from '../lib/captions';
 import { hlsAuthorization } from '../lib/hls-auth';
+import { CaptionsTrack } from './captions-track';
 
 export const HLS_UNSUPPORTED_MESSAGE =
   'This browser cannot play the stream here. Try a recent Chrome, Edge or Firefox.';
@@ -14,7 +16,13 @@ export const HLS_FAILED_MESSAGE = 'The stream could not be played.';
  * signed links, without it. Browsers that only play HLS natively (Safari on
  * iOS) cannot add the token, so they get a message instead.
  */
-export function HlsPlayer({ masterPath }: { masterPath: string }) {
+export function HlsPlayer({
+  masterPath,
+  captions,
+}: {
+  masterPath: string;
+  captions: Track | null;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(() =>
     Hls.isSupported() ? null : HLS_UNSUPPORTED_MESSAGE,
@@ -68,8 +76,11 @@ export function HlsPlayer({ masterPath }: { masterPath: string }) {
         data-testid="job-hls-player"
         controls
         playsInline
+        crossOrigin="anonymous"
         className="aspect-video w-full rounded-lg bg-black"
-      />
+      >
+        <CaptionsTrack captions={captions} />
+      </video>
       {error && (
         <p
           data-testid="job-hls-error"

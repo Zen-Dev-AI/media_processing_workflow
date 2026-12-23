@@ -50,6 +50,7 @@ Open a `processJob` run.
 - **Summary:** status, start and close time, task queue, and the run's input (the job ID and file key).
 - **Timeline and event history:** every step as an event, in order. `ActivityTaskScheduled` → `Started` → `Completed` shows each activity (`promoteSource`, `probeMedia`, the transcodes, `createThumbnail`, `writeHlsPlaylist`, the status updates) and its duration. The timeline view shows where the time went: here, almost all of it is the transcodes.
 - **Inputs and results:** each activity's arguments and return value. This is how you check what the code actually saw, without adding logs.
+- **Waiting for a service:** the `captions` step shows `Captions: start`, then a `TimerStarted` (the 10-minute fallback). When Transcribe finishes there's a `WorkflowExecutionSignaled` event named `analysisJobEnded`, the timer is cancelled and `Captions: store` runs. A `Captions: check` in the history means the event was late or lost.
 - **The review gate:** the workflow waits in `condition()` until the `submitReview` update arrives. In the history that's a gap after the `awaiting_review` status update, then a `WorkflowExecutionUpdateAccepted` event when someone approves or rejects in the web app.
 
 In production, this view answers "the customer says their job is stuck: where?" in seconds, which is a big part of why teams adopt Temporal.

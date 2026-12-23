@@ -30,11 +30,11 @@ describe.each(LOCAL_STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
     });
   });
 
-  it('has two private buckets, an event queue and its dead-letter queue', () => {
+  it('has two private buckets, and two event queues each with a dead-letter queue', () => {
     const { template } = synth(stage);
 
     template.resourceCountIs('AWS::S3::Bucket', 2);
-    template.resourceCountIs('AWS::SQS::Queue', 2);
+    template.resourceCountIs('AWS::SQS::Queue', 4);
     template.resourceCountIs('Custom::S3AutoDeleteObjects', 2);
   });
 
@@ -79,6 +79,15 @@ describe.each(LOCAL_STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
       objectsArnOf(stack.mediaBucket, 'jobs/*'),
       arnOf(stack.ingest.bucket),
       arnOf(stack.mediaBucket),
+      {
+        'Fn::Join': [
+          '',
+          expect.arrayContaining([
+            `:transcription-job/${stack.stackName}-*`,
+          ]) as unknown,
+        ],
+      },
+      arnOf(stack.analysis.queue),
     ]);
   });
 
@@ -92,6 +101,10 @@ describe.each(LOCAL_STAGE_NAMES)('MediaIngestionStack (%s stage)', (stage) => {
       IngestDlqUrl: {
         Value: { Ref: logicalId(stack.ingest.deadLetterQueue) },
       },
+      AnalysisEventsQueueUrl: {
+        Value: { Ref: logicalId(stack.analysis.queue) },
+      },
+      AnalysisJobPrefix: { Value: stack.stackName },
       ApiRoleArn: { Value: arnOf(stack.apiRole) },
       WorkerRoleArn: { Value: arnOf(stack.workerRole) },
     });

@@ -12,6 +12,8 @@ const devOutputs = {
     MediaBucketName: 'dev-media',
     IngestQueueUrl: QUEUE_URL,
     IngestDlqUrl: `${QUEUE_URL}-dlq`,
+    AnalysisEventsQueueUrl: `${QUEUE_URL}-analysis`,
+    AnalysisJobPrefix: 'MediaIngestion-dev',
     ApiRoleArn: 'arn:aws:iam::111122223333:role/api',
     WorkerRoleArn: 'arn:aws:iam::111122223333:role/worker',
   },
@@ -35,6 +37,8 @@ describe('appEnvFor', () => {
         AWS_ROLE_ARN: 'arn:aws:iam::111122223333:role/worker',
         INGEST_BUCKET: 'dev-ingest',
         MEDIA_BUCKET: 'dev-media',
+        ANALYSIS_EVENTS_QUEUE_URL: `${QUEUE_URL}-analysis`,
+        ANALYSIS_JOB_PREFIX: 'MediaIngestion-dev',
       },
     });
   });

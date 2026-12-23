@@ -71,6 +71,8 @@ test.describe('Processing (API)', () => {
       probe: 'succeeded',
       thumbnail: 'succeeded',
       preview: 'succeeded',
+      // The suite runs with captions off.
+      captions: 'skipped',
       hls_360p: 'succeeded',
       // 320x240 source: never upscaled.
       hls_720p: 'skipped',
@@ -131,6 +133,7 @@ test.describe('Processing (API)', () => {
     expect(statuses(job)).toMatchObject({
       thumbnail: 'skipped',
       preview: 'succeeded',
+      captions: 'skipped',
       hls_360p: 'skipped',
       hls_720p: 'skipped',
       hls_1080p: 'skipped',
@@ -171,6 +174,7 @@ test.describe('Processing (API)', () => {
       probe: 'failed',
       thumbnail: 'skipped',
       preview: 'skipped',
+      captions: 'skipped',
       hls_360p: 'skipped',
       hls_720p: 'skipped',
       hls_1080p: 'skipped',
@@ -181,6 +185,7 @@ test.describe('Processing (API)', () => {
       thumbnailUrl: null,
       preview: null,
       hlsMasterPath: null,
+      captions: null,
     });
   });
 

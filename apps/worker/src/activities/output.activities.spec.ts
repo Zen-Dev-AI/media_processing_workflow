@@ -105,6 +105,7 @@ function fakeStorage() {
     ),
     putOutputFile: vi.fn(async () => {}),
     putOutputText: vi.fn(async () => {}),
+    storeCaptions: vi.fn(async () => {}),
     putHlsRendition: vi.fn(async (_job: string, _r: string, dir: string) => {
       // The folder is still there while it is being stored.
       expect((await readdir(dir)).sort()).toEqual([

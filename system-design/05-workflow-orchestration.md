@@ -78,7 +78,7 @@ export async function processJob({
   );
 
   try {
-    const status = await markRunning(jobId); // queued -> running, 9 pending steps
+    const status = await markRunning(jobId); // queued -> running, 10 pending steps
     if (status !== undefined && status !== 'running')
       // the job already ended (a start that timed out but succeeded): do nothing
       throw ApplicationFailure.create({ type: JOB_NOT_RUNNABLE, nonRetryable: true, ... });
@@ -105,7 +105,7 @@ The output steps run side by side. The key choice is `allSettled`, not `all`:
 ```ts
 await Promise.allSettled([
   run('thumbnail', () => createThumbnail(jobId, metadata)),
-  run('preview', () => createPreview(jobId, metadata)),
+  previewThenCaptions(), // captions never adds to `failures`
   hls(), // the renditions in parallel, then the playlist from those that succeeded
 ]);
 
@@ -152,13 +152,14 @@ A good habit for any workflow: **push decisions into pure functions** (`planOutp
 
 Each kind of activity gets a policy that matches its failure profile:
 
-| Activities                                     | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                                 |
-| ---------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
-| Status writes (`markRunning`, `markFailed`, …) | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.           |
-| `promoteSource`, `probeMedia`                  | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable.   |
-| `createThumbnail`                              | main      | 2 min          | 30 s      | 3 attempts, 1 s                    | One frame; fast. The heartbeat keeps a dead worker from holding the job up for 2 minutes. |
-| `createPreview`, `createHlsRendition`          | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.         |
-| `writeHlsPlaylist`                             | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                      |
+| Activities                                         | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                                 |
+| -------------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| Status writes (`markRunning`, `markFailed`, …)     | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.           |
+| `promoteSource`, `probeMedia`                      | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable.   |
+| `createThumbnail`                                  | main      | 2 min          | 30 s      | 3 attempts, 1 s                    | One frame; fast. The heartbeat keeps a dead worker from holding the job up for 2 minutes. |
+| `createPreview`, `createHlsRendition`              | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.         |
+| `writeHlsPlaylist`                                 | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                      |
+| `startCaptions`, `checkCaptions`, `finishCaptions` | main      | 1 min          | —         | 3 attempts, 2 s, ×2                | Each only starts, reads or stores a service job; the workflow does the waiting.           |
 
 Two lessons are built into this table:
 
@@ -257,10 +258,10 @@ Each attempt works in its own temp folder, `media-worker/<jobId>/<step>-<attempt
 
 Temporal workers **pull** tasks from named queues, and each worker caps how many activities it runs at once. This project uses that as its backpressure mechanism (_pipeline D6_):
 
-| Queue                        | Runs                                                                           | Concurrency per worker              |
-| ---------------------------- | ------------------------------------------------------------------------------ | ----------------------------------- |
-| `media-processing`           | workflow tasks, status writes, promote, probe, thumbnail, playlist, reconciler | SDK default                         |
-| `media-processing-transcode` | `createPreview`, `createHlsRendition`                                          | `TRANSCODE_CONCURRENCY` (default 2) |
+| Queue                        | Runs                                                                                     | Concurrency per worker              |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- |
+| `media-processing`           | workflow tasks, status writes, promote, probe, thumbnail, playlist, captions, reconciler | SDK default                         |
+| `media-processing-transcode` | `createPreview`, `createHlsRendition`                                                    | `TRANSCODE_CONCURRENCY` (default 2) |
 
 Why it matters:
 
@@ -281,6 +282,30 @@ proxyActivities({ taskQueue: transcodeTaskQueue(workflowInfo().taskQueue), ... }
 Workflow code cannot read configuration (that would be I/O), so it derives the name from its own run's queue. The e2e suite runs on `media-processing-e2e` and automatically gets `media-processing-e2e-transcode`, which keeps test work and dev work apart on a shared Temporal server.
 
 Today one worker process polls both queues. Scaling out means more worker processes, or separate deployments per queue sized to their own load ([Scaling](11-scaling-and-evolution.md#1-transcode-cpu-first-and-by-far-the-biggest)).
+
+## Waiting for a managed service
+
+`captions` hands the work to Amazon Transcribe, which reports back when it's done. There are three ways to wait:
+
+| Approach                                  | Cost                                                       | Verdict                                         |
+| ----------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| An activity polls until the job ends      | Holds a worker slot for minutes; a restart starts it again | Rejected                                        |
+| Complete the activity later by task token | The token has to be stored with the service's job          | Rejected: harder to see in the history          |
+| Start the job, then wait for a signal     | A queue and a consumer                                     | Chosen, with a check every 10 minutes as backup |
+
+```ts
+// apps/worker/src/workflows/process-job.workflow.ts (shape)
+const { providerJobId } = await startCaptions(jobId);
+await awaitAnalysisJob(providerJobId, () => checkCaptions(providerJobId));
+await finishCaptions(jobId, providerJobId);
+```
+
+- **Signal here, Update at the review gate.** Nobody waits for an answer to "the job ended", so a signal fits. A reviewer needs to know whether the decision was accepted.
+- **The signal handler is set before the first `await`,** so an event that arrives before the workflow is ready to wait is kept.
+- **Every step can repeat.** The service job's name comes from the job ID, so a retried start finds the name taken and carries on. A duplicate event changes nothing: the first result wins.
+- **Runs that began before this step existed** replay without it, behind `patched('captions')`.
+
+The full path is in [Architecture](../dev/architecture.md#captions-waiting-for-a-managed-service) (_add-captions D2 to D4_).
 
 ## The review gate
 
