@@ -106,7 +106,7 @@ Beyond the AWS keys that `pnpm infra:env dev` writes, the worker's settings have
 | `FFPROBE_PATH`          | `ffprobe`          | ffprobe binary: a name on `PATH` or a full path.                                                          |
 | `FFMPEG_PATH`           | `ffmpeg`           | ffmpeg binary: a name on `PATH` or a full path.                                                           |
 
-Transcodes write temporary files under your system temp folder (`media-worker/<jobId>/`) and remove them when each attempt ends.
+Transcodes write temporary files under your system temp folder (`media-worker/<jobId>/`) and remove them when each attempt ends. If a worker crashes, its retry removes the step's leftovers, and the worker removes any job folder older than 2 hours when it starts.
 
 ### Default Local Ports & URLs
 

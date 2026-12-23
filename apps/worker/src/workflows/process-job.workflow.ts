@@ -71,6 +71,9 @@ const { createThumbnail } = proxyActivities<
   Pick<OutputActivitiesApi, 'createThumbnail'>
 >({
   startToCloseTimeout: '2 minutes',
+  // Heartbeats every 5 s, so a dead worker doesn't hold the job up for the
+  // whole 2 minutes.
+  heartbeatTimeout: '30 seconds',
   retry: { maximumAttempts: 3, initialInterval: '1 second' },
 });
 const { writeHlsPlaylist } = proxyActivities<
