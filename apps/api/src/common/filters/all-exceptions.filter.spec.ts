@@ -7,7 +7,10 @@ import {
 import { ApiErrorResponseSchema } from '@repo/contracts/errors';
 import { vi } from 'vitest';
 import { z } from 'zod';
-import { AllExceptionsFilter } from './all-exceptions.filter.js';
+import {
+  AllExceptionsFilter,
+  UNAVAILABLE_MESSAGE,
+} from './all-exceptions.filter.js';
 
 function createMockHost(requestId?: string) {
   const json = vi.fn();
@@ -72,6 +75,36 @@ describe('AllExceptionsFilter', () => {
     expect(payload.message).toBe(expected);
     expect(payload.message).toContain('file.size: ');
     expect(payload.requestId).toBe('req-zod');
+  });
+
+  /** An error as Drizzle throws it: the driver's error is the cause. */
+  function queryError(code: string): Error {
+    return new Error('Failed query: select "id" from "users"', {
+      cause: Object.assign(new Error('driver error'), { code }),
+    });
+  }
+
+  it.each(['ECONNREFUSED', 'CONNECTION_CLOSED', '57P01'])(
+    'answers 503 when the database cannot be reached (%s)',
+    (code) => {
+      const { host, status, json } = createMockHost('req-503');
+
+      filter.catch(queryError(code), host);
+
+      expect(status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+      const payload = ApiErrorResponseSchema.parse(json.mock.calls[0]?.[0]);
+      expect(payload.statusCode).toBe(503);
+      expect(payload.message).toBe(UNAVAILABLE_MESSAGE);
+    },
+  );
+
+  it('still answers 500 when the database refuses the query itself', () => {
+    const { host, status } = createMockHost('req-500');
+
+    // 42P01: undefined table.
+    filter.catch(queryError('42P01'), host);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
   });
 
   it('masks unknown errors as 500 Internal server error', () => {
