@@ -1,5 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
@@ -31,9 +30,12 @@ import {
   TRANSCODE_FAILED_MESSAGE,
 } from '../transcode/media-transcoder.js';
 import type { OutputActivitiesApi } from './activities.js';
+import { withWorkDir } from './work-dir.js';
 
 /** Heartbeats at most this often while a transcode reports progress. */
 export const HEARTBEAT_INTERVAL_MS = 1_000;
+/** How often the thumbnail heartbeats; it has no progress to report. */
+export const THUMBNAIL_HEARTBEAT_INTERVAL_MS = 5_000;
 /** Progress is written to the step at most this often (spec: every 5 s). */
 export const PROGRESS_WRITE_INTERVAL_MS = 2_000;
 
@@ -43,8 +45,9 @@ export const STORE_FAILED_MESSAGE = 'Could not store the output';
  * The output steps of processJob (add-processing-pipeline design D5). Each
  * attempt runs inside StepRecorder, works in its own temp folder (removed
  * afterwards, success or not), and uploads what FFmpeg made. Transcodes
- * download the source into that folder first (harden-for-growth D3) and
- * heartbeat so Temporal notices a dead worker within the heartbeat timeout.
+ * download the source into that folder first (harden-for-growth D3). All of
+ * them heartbeat, so Temporal notices a dead worker within the heartbeat
+ * timeout.
  */
 @Injectable()
 export class OutputActivities implements OutputActivitiesApi {
@@ -57,6 +60,24 @@ export class OutputActivities implements OutputActivitiesApi {
   ) {}
 
   async createThumbnail(jobId: string, metadata: MediaMetadata): Promise<void> {
+    // On a timer: it only says that this worker is alive. A stuck FFmpeg is
+    // still ended by the activity's start-to-close timeout.
+    const ctx = Context.current();
+    const timer = setInterval(
+      () => ctx.heartbeat(),
+      THUMBNAIL_HEARTBEAT_INTERVAL_MS,
+    );
+    try {
+      await this.makeThumbnail(jobId, metadata);
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  private async makeThumbnail(
+    jobId: string,
+    metadata: MediaMetadata,
+  ): Promise<void> {
     await this.inWorkDir(jobId, 'thumbnail', false, async (dir, ctx) => {
       const file = join(dir, 'thumbnail.jpg');
       await this.transcode(
@@ -192,20 +213,8 @@ export class OutputActivities implements OutputActivitiesApi {
   ): Promise<void> {
     const ctx = Context.current();
     const attempt = ctx.info.attempt;
-    await this.steps.run(
-      jobId,
-      step,
-      { attempt, reportsProgress },
-      async () => {
-        const dir = join(tmpdir(), 'media-worker', jobId, `${step}-${attempt}`);
-        await rm(dir, { recursive: true, force: true });
-        await mkdir(dir, { recursive: true });
-        try {
-          await work(dir, ctx);
-        } finally {
-          await rm(dir, { recursive: true, force: true });
-        }
-      },
+    await this.steps.run(jobId, step, { attempt, reportsProgress }, () =>
+      withWorkDir(jobId, step, attempt, (dir) => work(dir, ctx)),
     );
   }
 

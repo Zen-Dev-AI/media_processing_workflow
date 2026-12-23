@@ -8,6 +8,11 @@ import {
 } from '@nestjs/common';
 import type { ApiErrorResponse } from '@repo/contracts/errors';
 import type { Request, Response } from 'express';
+import { isDependencyUnavailable } from './dependency-unavailable.js';
+
+/** Shown to the user when Postgres can't be reached. */
+export const UNAVAILABLE_MESSAGE =
+  'The service is temporarily unavailable, try again shortly';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -65,6 +70,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
         }
       }
       return { statusCode, message: exception.message };
+    }
+
+    if (isDependencyUnavailable(exception)) {
+      return {
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        message: UNAVAILABLE_MESSAGE,
+      };
     }
 
     return {

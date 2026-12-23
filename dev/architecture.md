@@ -191,7 +191,7 @@ promote --> probe --+--> thumbnail ---------------------------+
 | `media-processing` (`TEMPORAL_TASK_QUEUE`)                    | workflows, status writes, promote, probe, thumbnail, playlist, reconciler | SDK default                         |
 | `media-processing-transcode` (derived: `-transcode` appended) | `createPreview`, `createHlsRendition`                                     | `TRANSCODE_CONCURRENCY` (default 2) |
 
-Transcodes are slow and CPU-heavy, so they get their own queue and a small limit: ten uploads at once queue their transcodes instead of starting forty ffmpeg processes. They heartbeat every second, so a crashed worker is noticed within a minute (`heartbeatTimeout`) rather than at the hour-long `startToCloseTimeout`.
+Transcodes are slow and CPU-heavy, so they get their own queue and a small limit: ten uploads at once queue their transcodes instead of starting forty ffmpeg processes. They heartbeat every second, so a crashed worker is noticed within a minute (`heartbeatTimeout`) rather than at the hour-long `startToCloseTimeout`. The thumbnail runs on the main queue and heartbeats on a timer, with a 30-second timeout.
 
 ### Job detail, signed links and HLS playlists (`apps/api/src/jobs/`)
 

@@ -32,6 +32,7 @@ import {
   upsertReconcileSchedule,
 } from '../reconcile/reconcile-schedule.js';
 import { ReconcileActivities } from '../reconcile/reconcile.activities.js';
+import { removeStaleWorkDirs } from '../activities/work-dir.js';
 import { TEMPORAL_CLIENT } from './temporal-client.module.js';
 
 /**
@@ -60,6 +61,11 @@ export class TemporalWorkerService
 
   async onApplicationBootstrap(): Promise<void> {
     installRuntime(this.logger);
+
+    const removed = await removeStaleWorkDirs();
+    if (removed > 0) {
+      this.logger.log(`Removed ${removed} work folders left by earlier runs`);
+    }
 
     const address = this.config.get('TEMPORAL_ADDRESS', { infer: true });
     const namespace = this.config.get('TEMPORAL_NAMESPACE', { infer: true });

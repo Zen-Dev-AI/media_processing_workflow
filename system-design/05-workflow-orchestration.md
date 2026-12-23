@@ -152,13 +152,13 @@ A good habit for any workflow: **push decisions into pure functions** (`planOutp
 
 Each kind of activity gets a policy that matches its failure profile:
 
-| Activities                                     | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                               |
-| ---------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | --------------------------------------------------------------------------------------- |
-| Status writes (`markRunning`, `markFailed`, …) | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.         |
-| `promoteSource`, `probeMedia`                  | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable. |
-| `createThumbnail`                              | main      | 2 min          | —         | 3 attempts, 1 s                    | One frame; fast.                                                                        |
-| `createPreview`, `createHlsRendition`          | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.       |
-| `writeHlsPlaylist`                             | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                    |
+| Activities                                     | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                                 |
+| ---------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| Status writes (`markRunning`, `markFailed`, …) | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.           |
+| `promoteSource`, `probeMedia`                  | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable.   |
+| `createThumbnail`                              | main      | 2 min          | 30 s      | 3 attempts, 1 s                    | One frame; fast. The heartbeat keeps a dead worker from holding the job up for 2 minutes. |
+| `createPreview`, `createHlsRendition`          | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.         |
+| `writeHlsPlaylist`                             | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                      |
 
 Two lessons are built into this table:
 
@@ -249,7 +249,9 @@ report: (percent: number): void => {
 
 Progress comes from ffmpeg's `-progress pipe:1` output (`out_time_us` divided by the duration). Note the two separate rates: heartbeats every second (cheap, for liveness) and database writes every 2 seconds (more expensive, for the UI). A failed progress write is logged, never fatal, because progress is cosmetic.
 
-Each attempt works in its own temp folder, `media-worker/<jobId>/<step>-<attempt>`, removed in `finally`. A retry never sees a half-written file from a crashed attempt. Uploads to S3 put HLS segments before their playlist, so a playlist never points at missing segments.
+The thumbnail has no progress to report, so it heartbeats on a 5-second timer with a 30-second timeout. That only proves the worker is alive. A stuck ffmpeg is still caught by `startToCloseTimeout`.
+
+Each attempt works in its own temp folder, `media-worker/<jobId>/<step>-<attempt>`, removed in `finally`; the job's folder goes with its last attempt. A retry never sees a half-written file from a crashed attempt. A crash skips `finally`, so a retry also removes that step's earlier attempts, and a worker removes job folders untouched for 2 hours when it starts (longer than any attempt can run, so a folder in use is never removed). Uploads to S3 put HLS segments before their playlist, so a playlist never points at missing segments.
 
 ## Two task queues: backpressure by design
 

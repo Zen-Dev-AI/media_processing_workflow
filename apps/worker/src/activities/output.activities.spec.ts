@@ -1,5 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaMetadata } from '@repo/contracts/uploads';
 import { createTestDb, type TestDb } from '@repo/db/testing';
@@ -18,12 +17,14 @@ import {
   masterPlaylist,
   OutputActivities,
   STORE_FAILED_MESSAGE,
+  THUMBNAIL_HEARTBEAT_INTERVAL_MS,
 } from './output.activities.js';
+import { WORK_ROOT } from './work-dir.js';
 
 const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
 const READ_URL =
   'https://media.s3.amazonaws.com/jobs/x/source?X-Amz-Signature=s';
-const WORK_ROOT = join(tmpdir(), 'media-worker', JOB_ID);
+const JOB_WORK_DIR = join(WORK_ROOT, JOB_ID);
 
 const VIDEO_1080: MediaMetadata = {
   container: { formatName: 'mov,mp4', durationSeconds: 20, bitRate: 5_000_000 },
@@ -130,9 +131,9 @@ async function step(name: string) {
   return (await getSteps(testDb.db, JOB_ID)).find((s) => s.name === name)!;
 }
 
+/** Attempt folders of the job; none once its folder is gone. */
 async function workDirs(): Promise<string[]> {
-  await mkdir(WORK_ROOT, { recursive: true });
-  return readdir(WORK_ROOT);
+  return readdir(JOB_WORK_DIR).catch(() => []);
 }
 
 describe('OutputActivities', () => {
@@ -154,6 +155,21 @@ describe('OutputActivities', () => {
     );
     expect(await step('thumbnail')).toMatchObject({ status: 'succeeded' });
     expect(await workDirs()).toEqual([]);
+  });
+
+  it('createThumbnail heartbeats on a timer until it is done', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { activities, run, transcoder, heartbeats } = setup();
+    transcoder.thumbnail.mockImplementation(async (_url, out) => {
+      vi.advanceTimersByTime(2 * THUMBNAIL_HEARTBEAT_INTERVAL_MS);
+      await writeFile(out, 'jpeg');
+    });
+
+    await run(() => activities.createThumbnail(JOB_ID, VIDEO_1080));
+
+    expect(heartbeats).toHaveLength(2);
+    vi.advanceTimersByTime(2 * THUMBNAIL_HEARTBEAT_INTERVAL_MS);
+    expect(heartbeats).toHaveLength(2);
   });
 
   it('createPreview stores video/mp4 for video, heartbeats, and ends at 100', async () => {
