@@ -8,7 +8,7 @@ Defines the processing steps every job runs, the files each step produces from t
 
 ### Requirement: Processing steps
 
-Every job SHALL run the same steps in this order: `promote`, then `probe`, then the output steps `thumbnail`, `preview`, `hls_360p`, `hls_720p` and `hls_1080p` side by side, then `hls_playlist` once every `hls_*` rendition step has ended, and last `qc_review` once `thumbnail`, `preview` and `hls_playlist` have ended. A step SHALL start only after every step it follows has ended.
+Every job SHALL run the same steps in this order: `promote`, then `probe`, then the output steps `thumbnail`, `preview`, `hls_360p`, `hls_720p` and `hls_1080p` side by side, then `hls_playlist` once every `hls_*` rendition step has ended, then `captions` once `preview` has ended, and last `qc_review` once `thumbnail`, `preview`, `hls_playlist` and `captions` have ended. A step SHALL start only after every step it follows has ended.
 
 #### Scenario: Output steps run side by side
 
@@ -23,6 +23,13 @@ Every job SHALL run the same steps in this order: `promote`, then `probe`, then 
 - **WHEN** the job ends
 - **THEN** no output step has run, and each of them is recorded as `skipped`
 
+#### Scenario: Captions follow the preview
+
+- **GIVEN** a job for a video file with audio
+- **WHEN** its `preview` step succeeds
+- **THEN** its `captions` step starts, while HLS steps may still be running
+- **AND** `qc_review` starts only after `captions` has ended
+
 ### Requirement: Step records
 
 Each job SHALL have one record per step, created when processing begins, with the step's status (`pending`, `running`, `succeeded`, `failed` or `skipped`), its current attempt number, the time it started and ended, and the error message of its last failed attempt. The error message SHALL be a single human-readable line without stack traces.
@@ -30,7 +37,7 @@ Each job SHALL have one record per step, created when processing begins, with th
 #### Scenario: Records created when processing begins
 
 - **WHEN** a job's processing begins
-- **THEN** the job has a record for each of its 9 steps, each `pending`
+- **THEN** the job has a record for each of its 10 steps, each `pending`
 
 #### Scenario: Step retried after an error
 
@@ -137,7 +144,7 @@ The `qc_review` step SHALL run only when every output step that was not skipped 
 #### Scenario: Waiting for review
 
 - **GIVEN** a job whose output steps all succeeded or were skipped
-- **WHEN** its `hls_playlist` step has ended
+- **WHEN** its `hls_playlist` and `captions` steps have ended
 - **THEN** its `qc_review` step is `running` and stays so until a decision is made
 
 #### Scenario: Approved

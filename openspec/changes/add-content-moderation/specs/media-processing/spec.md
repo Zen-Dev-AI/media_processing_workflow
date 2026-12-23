@@ -17,6 +17,13 @@ Every job SHALL run the same steps in this order: `promote`, then `probe`, then 
 - **WHEN** the job ends
 - **THEN** no output step has run, and each of them is recorded as `skipped`
 
+#### Scenario: Captions follow the preview
+
+- **GIVEN** a job for a video file with audio
+- **WHEN** its `preview` step succeeds
+- **THEN** its `captions` step starts, while HLS steps may still be running
+- **AND** `qc_review` starts only after `captions` has ended
+
 #### Scenario: Analysis steps follow the preview
 
 - **GIVEN** a job for a video file with audio

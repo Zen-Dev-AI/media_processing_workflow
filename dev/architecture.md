@@ -189,7 +189,7 @@ promote --> probe --+--> thumbnail ---------------------------+
 
 ### Captions: waiting for a managed service
 
-The `captions` step has Amazon Transcribe turn the preview's speech into WebVTT. The service takes seconds to minutes, so no activity waits for it: one starts the job, the workflow sleeps, and an event wakes it (`openspec/changes/add-captions/design.md`).
+The `captions` step has Amazon Transcribe turn the preview's speech into WebVTT. The service takes seconds to minutes, so no activity waits for it: one starts the job, the workflow sleeps, and an event wakes it (`openspec/changes/archive/2026-12-23-add-captions/design.md`).
 
 ```text
  startCaptions --StartTranscriptionJob--> Transcribe  (reads outputs/preview.mp4, writes analysis/transcribe/)
