@@ -42,7 +42,7 @@ Checked in the installed `@temporalio/*` 1.27 type definitions:
 ### D1. Six attributes, keys defined once
 
 - **One shared module,** `@repo/contracts/workflow-attributes` (no Zod, safe in the workflow sandbox), defines:
-  - each key with `defineSearchAttributeKey`: `JobStatus` (Keyword), `FailedStep` (Keyword), `ReviewDecision` (Keyword), `HasVideo` (Bool), `SourceHeight` (Int) and `SourceDurationSeconds` (Double);
+  - each key as a plain `{ name, type }` object, which is what the SDK's `SearchAttributeKey` is, so `@repo/contracts` needs no Temporal dependency: `JobStatus` (Keyword), `FailedStep` (Keyword), `ReviewDecision` (Keyword), `HasVideo` (Bool), `SourceHeight` (Int) and `SourceDurationSeconds` (Double);
   - a list of `{ name, type }` pairs for registration and the startup check.
 - **Why Keyword and not Text:** Keyword matches exact values, which is what a status or step name needs. Text is for full-text search.
 - **Leaving an attribute unset:** an empty update clears it. A run for an audio-only file has `HasVideo = false` and no `SourceHeight`.
@@ -50,14 +50,14 @@ Checked in the installed `@temporalio/*` 1.27 type definitions:
 
 ### D2. Who sets what, and when
 
-| When                       | Where                                  | Attributes / details                                                                                                |
-| -------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Run starts                 | API `JobWorkflowStarter`               | `JobStatus=queued`; `staticSummary` = file name; `staticDetails` = job ID, file name, size, content type (Markdown) |
-| After `markRunning`        | workflow                               | `JobStatus=running`; details `Processing`                                                                           |
-| After `probeMedia`         | workflow                               | `HasVideo`, `SourceHeight`, `SourceDurationSeconds`                                                                 |
-| After `markAwaitingReview` | workflow                               | `JobStatus=awaiting_review`; details `Waiting for review since <time> UTC` (workflow time)                          |
-| After `markReviewed`       | workflow (update handler)              | `JobStatus=succeeded` or `rejected`, `ReviewDecision`                                                               |
-| After `markFailed`         | workflow (`failJob` and the catch-all) | `JobStatus=failed`, `FailedStep` (when a step caused it)                                                            |
+| When                       | Where                                  | Attributes / details                                                                                     |
+| -------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Run starts                 | API `JobWorkflowStarter`               | `JobStatus=queued`; `staticSummary` = file name; `staticDetails` = job ID, size, content type (Markdown) |
+| After `markRunning`        | workflow                               | `JobStatus=running`; details `Processing`                                                                |
+| After `probeMedia`         | workflow                               | `HasVideo`, `SourceHeight`, `SourceDurationSeconds`                                                      |
+| After `markAwaitingReview` | workflow                               | `JobStatus=awaiting_review`; details `Waiting for review since <time> UTC` (workflow time)               |
+| After `markReviewed`       | workflow (update handler)              | `JobStatus=succeeded` or `rejected`, `ReviewDecision`; details `Approved` or `Rejected in review`        |
+| After `markFailed`         | workflow (`failJob` and the catch-all) | `JobStatus=failed`, `FailedStep` (when a step caused it); details `Failed at <step>`                     |
 
 - **Each upsert follows the activity that wrote Postgres.** The index never runs ahead of the database, so a filtered list may lag Postgres by one activity, never lead it.
 - **The starter needs the file name and size.** It gains a `source` field for the static summary and details. The workflow's arguments stay `{ jobId }`.
@@ -67,7 +67,7 @@ Checked in the installed `@temporalio/*` 1.27 type definitions:
 
 - **Each step's activity call carries `summary`** with the step's label from `STEP_LABELS` (`Thumbnail`, `HLS 360p`, ...).
 - **The status-write calls** carry summaries too: `Record running`, `Record failed: thumbnail`, and so on.
-- **Per-call summaries:** the HLS calls share one proxy but need different summaries (`HLS 360p`, `HLS 720p`). Task 1.1 checks how 1.27 sets options per call. If it can't, the workflow keeps one proxy per rendition, built from `HLS_RENDITIONS`.
+- **Per-call summaries:** the HLS calls share one proxy but need different summaries (`HLS 360p`, `HLS 720p`). Checked in 1.27 (task 1.1): `activity.executeWithOptions({ summary }, args)` merges options into one call, so no extra proxies are needed. It's marked experimental.
 
 ### D4. Safe for runs in flight: `patched('search-attributes')`
 
@@ -75,27 +75,29 @@ Checked in the installed `@temporalio/*` 1.27 type definitions:
 - **The fix:**
   - `processJob` calls `patched('search-attributes')` once, at the start, and keeps the result;
   - every `upsertSearchAttributes` call runs only when it's true;
-  - `setCurrentDetails` and activity summaries are metadata, not commands, so they need no guard. Task 1.2's replay test confirms that.
+  - `setCurrentDetails` and activity summaries are metadata, not commands, so they need no guard to replay. Current details are guarded anyway, so an old run shows either everything or nothing.
 - **Retiring the patch:** once no run from before the change is still open, a later change replaces it with `deprecatePatch`, then removes it. design.md records that, and the tasks don't do it now.
 - **Proof:** a replay test with `Worker.runReplayHistory` on a history recorded from today's code, of a run waiting at the gate and then approved, is kept as a fixture. It passes on the new code.
 
 ### D5. Registration, and catching a missing one
 
-- **Local:** `docker-compose.yml` adds `--search-attribute JobStatus=Keyword` and the others to `start-dev`.
-  - The dev server registers them at every start, including on an existing data volume, and repeating a registration is harmless (task 1.3 confirms).
+- **Local:** a `post_start` hook in `docker-compose.yml` runs `temporal operator search-attribute create` once the server is up.
+  - Task 1.3 showed that `start-dev --search-attribute` registers only on a new data volume, and does nothing on an existing one. `create` works on both, and repeating it is harmless.
+  - Rejected: a one-shot service like `migrate`, because `docker compose up --wait` can treat a container that exits as a failure.
   - That covers dev and e2e.
 - **Temporal Cloud:** the developer registers the six once, in the Cloud UI (Namespace → Search attributes) or with `tcld`. `dev/running-locally.md` lists the exact names and types.
 - **The worker's startup check:**
-  - it runs `client.workflow.count({ query })` with a query that uses all six attributes with values of their types (`JobStatus = '' AND HasVideo = false AND SourceHeight = 0 ...`);
+  - it runs `client.workflow.count` once per attribute with a value of its type (`JobStatus = ''`, `HasVideo = false`, ...). One query for all six would name only the first problem;
   - the server rejects a query that names an unregistered attribute, or compares one with the wrong type, so the check works the same locally and on Cloud, needing no operator permissions;
   - on rejection, the worker exits with the list of names and types to register.
+- **Known limit:** the server accepts an Int query on a Double attribute and the reverse, so the check can't tell those two apart. The docs say to check them by eye.
 - **Considered: `OperatorService.listSearchAttributes`.** It gives exact names and types, but whether a namespace API key may call it on Cloud is unverified. The count query only needs the visibility permission the worker already has. Task 1.4 checks both on Cloud and keeps the count query unless the operator call works there too.
 
 ### D6. What attributes may contain
 
 - **Allowed:** statuses, step names, decisions, booleans and numbers about the media.
 - **Never:** emails, names or user IDs. Jobs aren't owned by users; `reviewed_by` stays in Postgres.
-- **The file name** goes only in `staticSummary` and `staticDetails`. They're visible on the run but not indexed, and the file name is already in the job list for anyone signed in.
+- **The file name** goes only in `staticSummary`. It's visible on the run but not indexed, and the file name is already in the job list for anyone signed in.
 - A unit test pins the keys, and the starter's options, so personal data can't slip in.
 
 ## Failure modes

@@ -284,7 +284,8 @@ jobs, job_steps   ------>  trigger: pg_notify  ---->  PostgresJobChangeFeed  -->
 
 The worker is a NestJS application context (DI, config, pino logging, no HTTP server). `TemporalWorkerService` connects to Temporal on bootstrap, runs one Temporal worker per task queue (see Two task queues), creates or updates its `reconcile-jobs-<task queue>` Schedule, and stops the workers when Nest shuts down (Nest owns signal handling; the Temporal SDK's own signal handlers are disabled). A separate Temporal client (`TemporalClientModule`) serves the Schedule and the reconciler.
 
-- **Startup:** `FfprobeMediaProbe` and `FfmpegMediaTranscoder` run `ffprobe -version` and `ffmpeg -version` on bootstrap, before the workers start polling. If either is missing, the worker exits with `ffprobe not found at "<path>": install FFmpeg or set FFPROBE_PATH` (or the `ffmpeg` / `FFMPEG_PATH` equivalent).
+- **Startup:** `FfprobeMediaProbe` and `FfmpegMediaTranscoder` run `ffprobe -version` and `ffmpeg -version` on bootstrap, before the workers start polling. If either is missing, the worker exits with `ffprobe not found at "<path>": install FFmpeg or set FFPROBE_PATH` (or the `ffmpeg` / `FFMPEG_PATH` equivalent). It also exits if the namespace lacks a job search attribute, naming each one.
+- **Search attributes:** `processJob` indexes each job's status, failed step, review decision and media facts on its run, and labels the run and every activity, so a job can be found and read in Temporal ([Find a job](./temporal-ui-tour.md#find-a-job)). Postgres stays the record. The names and types are in `@repo/contracts/workflow-attributes`.
 - **Shutdown:** the Temporal worker drains in `onModuleDestroy`; the Temporal, Postgres and S3 connections close in `onApplicationShutdown`. In-flight activities therefore finish with their connections open (same rule as the API, see Shutdown order above).
 - **Permanent failures:** `MediaActivities` turns `SourceMissingError` and `UnsupportedMediaError` into non-retryable `ApplicationFailure`s typed `SourceMissing` and `UnsupportedMedia`, so the job fails on the first attempt, and `OutputActivities` does the same for a missing ffmpeg (`MediaToolsMissing`). Other errors are retried by the workflow's retry policy. (The SDK types a plain `Error` by its class name, so an error's `name` alone is not enough.)
 
@@ -318,8 +319,8 @@ Temporal replays workflow code from its event history, so workflow code must pro
 
 - **No I/O and no side effects** in `workflows/`: no database, HTTP, file system or logging libraries. Do side effects in activities and call them through `proxyActivities<...>()`.
 - **No Nest, `@repo/db` or Zod imports**, and no non-type imports from `activities/`. Import activity interfaces with `import type`. Temporal's bundler fails or bloats the bundle otherwise.
-- **No `Date.now()`, `new Date()`, `Math.random()` or Node timers.** Use the deterministic APIs from `@temporalio/workflow` (`sleep`, `uuid4`, workflow time) when needed; take timestamps from the database in activities.
-- **Changing a workflow that has runs in progress** can break replay. Until versioning is introduced, finish or terminate in-flight runs before deploying a changed workflow.
+- **No `Date.now()`, `new Date()`, `Math.random()` or Node timers.** Use the deterministic APIs from `@temporalio/workflow` (`sleep`, `uuid4`, workflow time) when needed; take stored timestamps from the database in activities. The one exception is a label: `processJob` formats `new Date()`, which the SDK replaces with workflow time, for its current details.
+- **Changing a workflow that has runs in progress** can break replay. Put new commands behind `patched('<change>')`, as `search-attributes` does, and keep a recorded history of an old run in `workflows/fixtures/` with a replay test. Remove the patch (`deprecatePatch`, then nothing) once no older run is open.
 
 The worker bundles the compiled `dist(-dev)/workflows/index.js` at startup (`workflowsPath`). Workflow unit tests run on Temporal's time-skipping test server with mocked activities; activity tests that depend on SQL run on PGlite (in-memory Postgres).
 

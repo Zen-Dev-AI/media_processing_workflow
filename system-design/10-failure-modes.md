@@ -84,17 +84,17 @@ Design rules behind this table ([Workflow orchestration](05-workflow-orchestrati
 
 A good design names its weak spots and the cost of closing them:
 
-| Gap                                                                  | Impact                                                        | Fix, if needed                                                                          |
-| -------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| A start that times out but succeeded, followed by exhausted attempts | Job `failed` for a start that worked; its run stops at once   | Transactional outbox, or let the workflow create the job row                            |
-| Changing the workflow while runs are in flight                       | Replay can fail for old runs                                  | Workflow versioning (`patched()` or worker deployment versions)                         |
-| Rate-limit counters are per instance                                 | The effective limit multiplies with instances                 | Redis-backed throttler, or WAF at the edge                                              |
-| Signed links last an hour                                            | Long viewing sessions break                                   | CloudFront signed cookies                                                               |
-| One worker process polls both queues                                 | A CPU-bound transcode competes with status writes on one host | Separate deployments per queue                                                          |
-| `status` columns have no `CHECK` constraint                          | Only TypeScript stops an invalid status                       | Add `CHECK` constraints                                                                 |
-| No authorization                                                     | Every user sees every job                                     | Ownership column, filtered queries, per-user SSE filter                                 |
-| A review `503` after the 10 s wait can hide a recorded decision      | The user retries and gets `409`                               | Answer `202` or "may already be recorded" when the deadline, not the connection, failed |
-| The DLQ has no alarm                                                 | Someone has to look at the page                               | A CloudWatch alarm on `ApproximateNumberOfMessagesVisible > 0`                          |
+| Gap                                                                  | Impact                                                        | Fix, if needed                                                                                                                      |
+| -------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| A start that times out but succeeded, followed by exhausted attempts | Job `failed` for a start that worked; its run stops at once   | Transactional outbox, or let the workflow create the job row                                                                        |
+| Changing the workflow while runs are in flight                       | Replay can fail for old runs                                  | Mostly closed: new commands go behind `patched()`, with a replay test. Worker deployment versions would remove the need to remember |
+| Rate-limit counters are per instance                                 | The effective limit multiplies with instances                 | Redis-backed throttler, or WAF at the edge                                                                                          |
+| Signed links last an hour                                            | Long viewing sessions break                                   | CloudFront signed cookies                                                                                                           |
+| One worker process polls both queues                                 | A CPU-bound transcode competes with status writes on one host | Separate deployments per queue                                                                                                      |
+| `status` columns have no `CHECK` constraint                          | Only TypeScript stops an invalid status                       | Add `CHECK` constraints                                                                                                             |
+| No authorization                                                     | Every user sees every job                                     | Ownership column, filtered queries, per-user SSE filter                                                                             |
+| A review `503` after the 10 s wait can hide a recorded decision      | The user retries and gets `409`                               | Answer `202` or "may already be recorded" when the deadline, not the connection, failed                                             |
+| The DLQ has no alarm                                                 | Someone has to look at the page                               | A CloudWatch alarm on `ApproximateNumberOfMessagesVisible > 0`                                                                      |
 
 ## Planned: failure-scenario tests
 

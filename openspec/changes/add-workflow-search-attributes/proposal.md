@@ -52,7 +52,7 @@ None. Job behavior, the API and the web app are unchanged.
   - `processJob` upserts attributes and sets current details behind `patched('search-attributes')`;
   - activity summaries on its calls;
   - a startup check of registered attributes.
-- **Local stack:** `docker-compose.yml` starts the dev server with `--search-attribute` flags. Recreating the Temporal container keeps its data volume.
+- **Local stack:** `docker-compose.yml` registers the attributes in a `post_start` hook (Compose 2.30 or later). Recreating the Temporal container keeps its data volume.
 - **Temporal Cloud (staging):** six attributes registered on the namespace by the developer, documented step by step. Nothing here creates or changes Cloud resources by itself.
 - **Cost:** each upsert is a Temporal Cloud action, about 5 per job. That's negligible.
 - **Out of scope:**

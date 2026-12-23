@@ -115,7 +115,14 @@ export class IngestionService {
 
     // 5. Start processing; a run that already exists counts as started.
     try {
-      await this.starter.start({ jobId });
+      await this.starter.start(
+        { jobId },
+        {
+          filename: upload.originalFilename,
+          sizeBytes: upload.sizeBytes,
+          contentType: upload.contentType,
+        },
+      );
       return 'done';
     } catch (err) {
       if (receiveCount >= this.maxStartAttempts) {

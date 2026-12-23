@@ -6,7 +6,7 @@ This guide covers everything needed to run, inspect, reset, and troubleshoot the
 
 - **Node.js `>= 22.0.0`** — check with `node -v`
 - **pnpm `10.x`** — check with `pnpm -v` (or enable via `corepack enable`)
-- **Docker** with Docker Compose v2 — check with `docker compose version`
+- **Docker** with Docker Compose 2.30 or later — check with `docker compose version`
 - **FFmpeg** (the worker runs `ffprobe` and `ffmpeg`) — check with `ffprobe -version` and `ffmpeg -version`. Install it with one of:
   ```bash
   winget install Gyan.FFmpeg   # Windows (open a new terminal afterwards)
@@ -181,6 +181,11 @@ The `temporal` service runs `temporal server start-dev` from the official `tempo
 
 - **Web UI:** open `http://localhost:8233` to see workflow runs, their event history, inputs, results and failures.
 - **Data:** workflow history is stored in the `temporaldata` volume, so it survives `docker compose restart` and `docker compose stop`.
+- **Search attributes:** each time the container starts, it registers the job search attributes (see `docker-compose.yml`), on a new or existing volume. The worker checks for them and doesn't start without them. List them with:
+  ```bash
+  docker compose exec temporal temporal operator search-attribute list
+  ```
+  See [Find a job](./temporal-ui-tour.md#find-a-job) for queries that use them.
 - **Run Temporal CLI commands** inside the container (no host install needed):
   ```bash
   docker compose exec temporal temporal workflow list
@@ -381,6 +386,18 @@ Before the first deploy:
 
 - **Sign in to AWS** as for `dev`, and **start Docker**: the deploy builds the API and worker images (the worker image is about 1.4 GB, so the first push takes a few minutes).
 - **The Temporal Cloud API key** must be in Secrets Manager as `prod/temporal/api_key`, with the key in the JSON field `temporal_key`, in the stage's region. You create and own it; the stage only reads it, and destroying the stage leaves it. The namespace and its endpoint are in `infra/lib/config/stages.ts`.
+- **Search attributes** must be registered on the Temporal Cloud namespace, once. You need the Namespace Admin permission. In the Cloud UI, edit the namespace and add these custom search attributes, with exactly these names and types:
+
+  | Name                    | Type    |
+  | ----------------------- | ------- |
+  | `JobStatus`             | Keyword |
+  | `FailedStep`            | Keyword |
+  | `ReviewDecision`        | Keyword |
+  | `HasVideo`              | Bool    |
+  | `SourceHeight`          | Int     |
+  | `SourceDurationSeconds` | Double  |
+
+  Or with `tcld`: `tcld namespace search-attributes add --namespace <namespace> --search-attribute "JobStatus=Keyword" --search-attribute "FailedStep=Keyword" ...` ([reference](https://docs.temporal.io/cloud/tcld/namespace)). Without them the worker exits at startup, naming what's missing, and ECS rolls the deployment back. It can't tell Int from Double, so check those two by eye.
 
 ```bash
 pnpm infra:deploy staging
@@ -530,6 +547,7 @@ pnpm test:e2e
 | Worker exits with `ffprobe not found` or `ffmpeg not found`                                                                                  | Install FFmpeg (see Prerequisites) and open a new terminal, or set `FFPROBE_PATH` / `FFMPEG_PATH` in `apps/worker/.env` to the full path.                                                                                                                                                  |
 | A job stays `running` after its run was terminated in the Temporal UI                                                                        | Expected for a few minutes: the reconciler picks up jobs untouched for 2 minutes, every `RECONCILE_INTERVAL`. It then shows `failed` with `Processing ended unexpectedly`. If it never does, check the worker is running and the `reconcile-jobs-media-processing` Schedule is not paused. |
 | Temporal logs `unable to open database file (14)`                                                                                            | The Temporal data volume is not writable by the container's non-root `temporal` user. Keep the volume mounted at `/home/temporal` (as in `docker-compose.yml`), then recreate it with the "Wipe Temporal history only" steps.                                                              |
+| Worker exits with `Temporal namespace "…" is missing search attributes`                                                                      | Locally, recreate the container: `docker compose up -d --wait --force-recreate temporal` (history is kept). On Temporal Cloud, register them (see [Staging Stage](#staging-stage-deployed-in-aws)).                                                                                        |
 | API exits with an env validation error for `JWT_SECRET`                                                                                      | `JWT_SECRET` is missing or shorter than 32 bytes. Generate one (see [Auth settings](#auth-settings-appsapienv)) and put it in `apps/api/.env`.                                                                                                                                             |
 | `401 Unauthorized` from `/jobs`, `/uploads` or `/auth/me`                                                                                    | No `Authorization: Bearer <token>` header, or the token expired (15 minutes), was signed with an older `JWT_SECRET`, or belongs to a user that no longer exists (for example after a database reset). Sign in again.                                                                       |
 | `401` from `POST /auth/token/refresh`                                                                                                        | No refresh cookie (the browser drops `Secure` cookies on plain-HTTP hosts other than `localhost`: see `COOKIE_SECURE`), the sign-in is older than 7 days, or a used refresh token was replayed and the sign-in was revoked.                                                                |

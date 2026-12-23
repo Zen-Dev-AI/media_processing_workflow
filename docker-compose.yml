@@ -33,6 +33,24 @@ services:
       - 0.0.0.0
       - --db-filename
       - /home/temporal/temporal.db
+    # Registers the search attributes in
+    # packages/contracts/src/workflow-attributes.ts; the worker doesn't start
+    # without them. Not `start-dev --search-attribute`: that only works on a
+    # new data volume. Repeating this is harmless. Needs Compose 2.30.
+    # See openspec/changes/add-workflow-search-attributes/design.md (D5).
+    post_start:
+      - command:
+          - sh
+          - -c
+          - |
+            until temporal operator cluster health; do sleep 0.5; done
+            temporal operator search-attribute create \
+              --name JobStatus --type Keyword \
+              --name FailedStep --type Keyword \
+              --name ReviewDecision --type Keyword \
+              --name HasVideo --type Bool \
+              --name SourceHeight --type Int \
+              --name SourceDurationSeconds --type Double
     ports:
       - '${TEMPORAL_PORT:-7233}:7233'
       - '${TEMPORAL_UI_PORT:-8233}:8233'

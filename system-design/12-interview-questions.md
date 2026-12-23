@@ -266,7 +266,7 @@ A new final status `cancelled`. A `cancel` Update (or Temporal cancellation) han
 <details>
 <summary><strong>You need to change the workflow while 10,000 jobs are waiting for review. How?</strong></summary>
 
-Those runs will replay on the new code when the Update arrives. Use versioning: `patched('change-id')` branches in the workflow so old histories take the old path, or worker deployment versioning so old runs stay on old workers until they finish. Never deploy a non-compatible change without one of these. Today the project avoids the problem by finishing or terminating runs first. That is acceptable in dev, and not in production.
+Those runs will replay on the new code when the Update arrives. Use versioning: `patched('change-id')` branches in the workflow so old histories take the old path, or worker deployment versioning so old runs stay on old workers until they finish. Never deploy a non-compatible change without one of these. The project does this for its search attributes: `patched('search-attributes')` guards the new upserts, and the tests replay the recorded history of a run that was waiting for review before the change.
 
 </details>
 

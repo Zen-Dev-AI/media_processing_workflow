@@ -33,6 +33,7 @@ import {
 } from '../reconcile/reconcile-schedule.js';
 import { ReconcileActivities } from '../reconcile/reconcile.activities.js';
 import { removeStaleWorkDirs } from '../activities/work-dir.js';
+import { assertSearchAttributesRegistered } from './search-attributes-check.js';
 import { TEMPORAL_CLIENT } from './temporal-client.module.js';
 
 /**
@@ -61,6 +62,8 @@ export class TemporalWorkerService
 
   async onApplicationBootstrap(): Promise<void> {
     installRuntime(this.logger);
+
+    await assertSearchAttributesRegistered(this.client);
 
     const removed = await removeStaleWorkDirs();
     if (removed > 0) {
