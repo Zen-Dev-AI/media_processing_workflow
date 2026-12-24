@@ -1,6 +1,6 @@
 # 11. Scaling and evolution
 
-The system runs for one user on one laptop today. This doc asks the interview question "now make it handle 100× the load": where it breaks first, how each component scales out, what the planned AWS deployment looks like, and which shortcuts would need paying back.
+The system has one user. It runs on a laptop, or on a staging stage in AWS that is deployed for walkthroughs and then destroyed. This doc asks the interview question "now make it handle 100× the load": where it breaks first, how each component scales out, what the AWS deployment looks like, and which shortcuts would need paying back.
 
 ## Which components hold state
 
@@ -61,48 +61,46 @@ Messages are handled one at a time in each API instance. The levers: handle each
 
 ### 6. Reads
 
-`GET /jobs` returns one page at a time, newest first: keyset pagination on `(created_at, id)` with a composite index, so a page costs the same however many jobs exist (_harden-for-growth D2_). The cursor is the last job of the previous page, and its timestamp is compared in SQL, so microsecond precision never passes through JavaScript. Offset paging was rejected: new jobs shift every page, and deep offsets scan the skipped rows. Next would come per-tenant filtering once there are tenants, and patching a changed job into the cached list instead of refetching the loaded pages. `GET /jobs/:id` is a primary-key lookup plus nine step rows, which stays cheap. Read replicas can serve the lists if the primary gets busy, with the caveat that a replica lags, so a page could refetch after an event and still see old data. Routing event-driven refetches to the primary avoids that.
+`GET /jobs` returns one page at a time, newest first: keyset pagination on `(created_at, id)` with a composite index, so a page costs the same however many jobs exist (_harden-for-growth D2_). The cursor is the last job of the previous page, and its timestamp is compared in SQL, so microsecond precision never passes through JavaScript. Offset paging was rejected: new jobs shift every page, and deep offsets scan the skipped rows. Next would come per-tenant filtering once there are tenants, and patching a changed job into the cached list instead of refetching the loaded pages. `GET /jobs/:id` is a primary-key lookup plus ten step rows, which stays cheap. Read replicas can serve the lists if the primary gets busy, with the caveat that a replica lags, so a page could refetch after an event and still see old data. Routing event-driven refetches to the primary avoids that.
 
 ### 7. Temporal
 
 About 100 history events per job is light. At very large scale the concerns are history size per run (fine here: the workflow fans out to 5 activities, not thousands) and the rate of workflow starts. Temporal Cloud scales by namespace capacity. Two habits matter more than raw size: keep activity inputs and outputs small (this system passes IDs and a 1 KB metadata object, never file contents), and never let a workflow's history grow without bound. A workflow that loops forever must use continue-as-new.
 
-## The planned deployment
+## The deployed stage
+
+`staging` runs the whole system in AWS. It is kept simple on purpose, because it holds test data and is destroyed after use:
 
 ```mermaid
 flowchart TB
   user[Browser] --> cf[CloudFront]
-  cf -->|static files| webs3[(S3: web build)]
-  cf -->|signed cookies: outputs| media[(S3 media)]
-  user -->|API, SSE| alb["ALB<br/>idle timeout above heartbeat"]
-  alb --> api[ECS service: API<br/>task role = ApiRole statements]
-  api -->|direct, for LISTEN| aurora[(Aurora PostgreSQL)]
-  api -->|pooled| proxy[RDS Proxy] --> aurora
+  cf -->|"/*"| webs3[(S3: web build)]
+  cf -->|"/api/*"| alb["Load balancer<br/>CloudFront only"]
+  alb --> api[ECS Fargate: API<br/>one task, migrates first]
+  api --> rds[(RDS PostgreSQL)]
   api --> tc[[Temporal Cloud]]
-  sqs[[SQS + DLQ]] --> api
-  ingest[(S3 ingest)] --> sqs
-  tc --> wm[ECS service: worker, main queue]
-  tc --> wt[ECS service: worker, transcode queue<br/>Spot, autoscaled on backlog]
-  wm --> aurora
-  wt --> media
-  wm --> media
+  ingest[(S3 ingest)] --> sqs[[SQS + DLQ]] --> api
+  tc --> worker[ECS Fargate: worker<br/>one task, both queues]
+  worker --> rds
+  worker --> media[(S3 media)]
+  user -->|signed links| media
 ```
 
-What changes, and what does not:
+What changes between a laptop and staging, and what more load would add:
 
-| Concern          | Today                                          | Deployed                                                                                               |
-| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Credentials      | `AWS_ROLE_ARN` assumed from an SSO profile     | ECS task roles: the same statements, trust principal `ecs-tasks.amazonaws.com`                         |
-| Postgres         | Docker                                         | Aurora; RDS Proxy for pooled queries; a direct connection for the `LISTEN` session (RDS Proxy pins it) |
-| Temporal         | Dev server in Docker                           | Temporal Cloud (mTLS or an API key), namespaces per stage                                              |
-| Workers          | One process, both queues                       | Two services from one image: main and transcode, each sized and scaled on its own                      |
-| Media delivery   | Presigned URLs; playlists rewritten by the API | CloudFront with signed cookies; origin access control on the media bucket                              |
-| Web              | Vite dev server                                | Static build on S3 behind CloudFront, with an `index.html` fallback                                    |
-| Migrations       | `pnpm db:migrate` by hand                      | A one-off ECS task before each rollout                                                                 |
-| Workflow changes | Finish or terminate runs before deploying      | Worker versioning, so old runs finish on old code                                                      |
-| Observability    | Logs and the Temporal UI                       | Structured logs to CloudWatch, Temporal metrics, alarms on the DLQ and on backlog                      |
+| Concern          | Local                                      | Staging (built)                                                    | For real traffic (not built)                                                                    |
+| ---------------- | ------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Credentials      | `AWS_ROLE_ARN` assumed from an SSO profile | ECS task roles with the same statements                            | Same                                                                                            |
+| Postgres         | Docker                                     | RDS PostgreSQL, one small instance                                 | A standby and backups; a pooler for queries, with `LISTEN` on a direct connection               |
+| Temporal         | Dev server in Docker                       | Temporal Cloud with an API key                                     | A namespace per stage                                                                           |
+| Workers          | One process, both queues                   | One task, both queues, one transcode at a time                     | A service per queue, the transcode one autoscaled on backlog                                    |
+| Media delivery   | Signed links; the API rewrites playlists   | Same                                                               | CloudFront with signed cookies ([proposed](08-media-delivery.md#with-a-cdn-proposed-not-built)) |
+| Web              | Vite dev server                            | Static build on S3 behind CloudFront                               | Same                                                                                            |
+| Migrations       | `pnpm db:migrate` by hand                  | A `migrate` container that must succeed before the API task serves | A separate step before the rollout, once several API tasks start together                       |
+| Workflow changes | `patched()` and replay tests               | Same                                                               | Worker versioning, so old runs finish on old code                                               |
+| Observability    | Logs and the Temporal UI                   | Logs in CloudWatch, kept a week                                    | Metrics and alarms, on the DLQ and on backlog first                                             |
 
-The code was shaped for this from the start. Every external service is behind an interface, credentials come from the default chain when no role ARN is set, the transcode queue is already separate, and stage settings come from stack outputs rather than code.
+The code was shaped for this from the start. Every external service is behind an interface, credentials come from the default chain when no role ARN is set, the transcode queue is already separate, and stage settings come from stack outputs rather than code. The constructs are in [`infra/`](../infra/README.md).
 
 ## Multi-tenancy
 
@@ -135,7 +133,7 @@ Collected from the design records, with the trigger that would make each one wor
 
 | Item                                     | Fix when…                                                       |
 | ---------------------------------------- | --------------------------------------------------------------- |
-| No workflow versioning                   | Before the first deploy with long-running jobs in flight        |
+| `patched()` branches kept by hand        | They pile up; worker versioning then replaces them              |
 | In-memory rate limits                    | More than one API instance                                      |
 | No authorization or tenants              | A second user                                                   |
 | Start-timeout window without an outbox   | Starts time out in practice, so jobs fail that could have run   |
@@ -144,7 +142,7 @@ Collected from the design records, with the trigger that would make each one wor
 | Progress persisted in Postgres every 2 s | Progress writes show up as the top source of database load      |
 | `NOTIFY`-based fan-out                   | Many API instances, or thousands of notifications a second      |
 | ffmpeg not sandboxed                     | Untrusted users can upload                                      |
-| DLQ without an alarm                     | Any deployed stage                                              |
+| DLQ without an alarm                     | A deployed stage that real users depend on                      |
 
 ## How this design evolved
 
@@ -160,5 +158,33 @@ The OpenSpec archive records each step. It is worth reading in order, because ea
 8. **Dev user.** Developer experience: a seeded account and a pre-filled sign-in form in development only.
 9. **Stop run for ended job.** A run whose job already ended (for example, failed by the API after its start attempts ran out) stops at once instead of processing.
 10. **Harden for growth.** Fixes from a full code review for what breaks as jobs pile up: the reconciler rotates through jobs that wait instead of rechecking the same 100, `GET /jobs` pages, and transcodes download the source instead of outliving a signed URL.
+11. **Containerize the apps, then a staging stage.** The same code in AWS: ECS, RDS, Temporal Cloud and CloudFront, deployed and destroyed with one command each.
+12. **Search attributes and captions.** Finding a run by what happened to its job, and a first managed service behind an event.
+13. **Harden media inputs, and ride out outages.** Playlists refused before FFmpeg opens them, heartbeats only while a step advances, and step results that survive a database outage.
 
 Ship a thin working slice, then measure and fix what actually hurts. That is the most transferable lesson in this repository.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>You add a second API instance. What works, and what breaks?</strong></summary>
+
+Reads, uploads, ingestion and live updates all work: each instance has its own listener, and creating a job is idempotent. Rate limits get weaker, because each instance counts for itself.
+
+</details>
+
+<details>
+<summary><strong>Why scale workers on queue backlog and not on CPU?</strong></summary>
+
+A transcoding worker should be at 100% CPU, so high CPU says nothing about demand. A growing backlog says work arrives faster than it is done.
+
+</details>
+
+<details>
+<summary><strong>What would you change first for real users?</strong></summary>
+
+Add ownership to jobs, sandbox ffmpeg, and put an alarm on the dead-letter queue. Speed comes later: one worker is slow, but it loses nothing.
+
+</details>

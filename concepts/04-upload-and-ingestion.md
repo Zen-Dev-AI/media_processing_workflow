@@ -37,26 +37,7 @@ The fix is to split the work into hops, each a producer and a consumer joined by
 
 ### Step 1: `POST /uploads` signs a narrow permission
 
-The API validates the request against `CreateUploadRequestSchema` (filename 1–255 characters, `audio/*` or `video/*`, 1 byte to 500 MiB), reserves a job ID and signs an S3 POST policy (`apps/api/src/storage/s3-upload-storage.ts`):
-
-```ts
-const { url, fields } = await createPresignedPost(this.s3, {
-  Bucket: this.bucket,
-  Key: uploadKey(input.jobId), // uploads/<jobId>
-  Fields: {
-    'Content-Type': input.contentType,
-    [`x-amz-meta-${FILENAME_METADATA_KEY}`]: encodedFilename,
-  },
-  // Storage itself enforces these. The size is capped at what the client
-  // declared, so it cannot declare a small file and send a large one.
-  Conditions: [
-    ['content-length-range', 1, input.sizeBytes],
-    ['eq', '$Content-Type', input.contentType],
-    ['eq', `$x-amz-meta-${FILENAME_METADATA_KEY}`, encodedFilename],
-  ],
-  Expires: UPLOAD_PERMISSION_TTL_SECONDS, // 15 minutes
-});
-```
+The API validates the request against `CreateUploadRequestSchema` (filename 1–255 characters, `audio/*` or `video/*`, 1 byte to 500 MiB), reserves a job ID and signs an S3 POST policy for that one key. The policy also fixes the content type and the filename, and caps the size at what the client declared ([`uploads/`](../apps/api/src/uploads/README.md)).
 
 What the policy guarantees, enforced by S3 rather than by our code:
 
@@ -88,60 +69,15 @@ The ingest bucket sends `s3:ObjectCreated:*` for keys under `uploads/` to the up
 
 `SqsUploadEventSource` long-polls the queue (`WaitTimeSeconds=20`, up to 10 messages, with `ApproximateReceiveCount`) and hands each message body to `IngestionService.handleMessage`. The handler returns `done` (delete the message) or `retry` (leave it; SQS delivers it again after the visibility timeout).
 
-The core of the design is `handleObjectCreated` (`apps/api/src/ingestion/ingestion.service.ts`), where every step is safe to repeat:
+The core of the design is what the handler does with one event. Every step is safe to repeat:
 
-```ts
-// 1. Only objects stored through an upload permission become jobs.
-const jobId =
-  record.bucket === this.ingestBucket ? parseUploadKey(record.key) : null;
-if (!jobId) return 'done';
+1. **Is it ours?** Only objects at `uploads/<jobId>` in the ingest bucket become jobs. Anything else is dropped.
+2. **Is the upload still there?** A HEAD request finds out. It may have expired, or its job may have moved it already.
+3. **Record the job once.** The insert does nothing if the job exists.
+4. **Has the job already ended?** A job that failed after its start attempts ran out stays failed.
+5. **Start the run.** The workflow ID is the job ID, and Temporal refuses a second run with the same ID, so "already started" counts as success. If Temporal can't be reached, the message stays on the queue; on the fifth delivery the job is marked `failed` instead.
 
-// 2. The upload may be gone: expired, or already promoted by its job.
-const upload = await this.storage.headUpload(record.key);
-if (!upload) return 'done';
-
-// 3. Record the job once, however often the event arrives.
-await this.db
-  .insert(jobs)
-  .values({
-    id: jobId,
-    status: 'queued',
-    sourceKey: sourceKey(jobId) /* ... */,
-  })
-  .onConflictDoNothing({ target: jobs.id });
-
-// 4. A job that already ended (e.g. failed after start retries) stays so.
-const status = await this.findStatus(jobId);
-if (status && isFinalJobStatus(status)) return 'done';
-
-// 5. Start processing; a run that already exists counts as started.
-try {
-  await this.starter.start({ jobId });
-  return 'done';
-} catch (err) {
-  if (receiveCount >= this.maxStartAttempts) {
-    await this.markStartFailed(jobId); // guarded: queued -> failed only
-    return 'done';
-  }
-  return 'retry';
-}
-```
-
-And the start itself (`apps/api/src/jobs/job-workflow.starter.ts`):
-
-```ts
-await this.client.connection.withDeadline(Date.now() + START_DEADLINE_MS, () =>
-  this.client.workflow.start(PROCESS_JOB_WORKFLOW, {
-    args: [args],
-    taskQueue: this.config.get('TEMPORAL_TASK_QUEUE', { infer: true }),
-    // Workflow ID = job id, and never a second run for the same job.
-    workflowId: args.jobId,
-    workflowIdConflictPolicy: 'FAIL',
-    workflowIdReusePolicy: 'REJECT_DUPLICATE',
-  }),
-);
-// WorkflowExecutionAlreadyStartedError is caught and treated as success.
-```
+The code is in [`ingestion/`](../apps/api/src/ingestion/README.md).
 
 ## At-least-once delivery, made safe
 
@@ -226,3 +162,49 @@ Nest runs every `onModuleDestroy` hook before any `onApplicationShutdown` hook. 
 | The API is down                             | Events wait in SQS                        | Jobs appear once it is back                |
 
 Known gap: if the start call times out but Temporal _did_ start the run, and the attempts then run out, the API marks the job `failed` while a run exists. The run's first activity, `markRunning`, finds the job is not `running` and returns its status, so the run fails at once (`Job is failed; processing skipped`) without promoting the upload, transcoding or touching the job (_stop-run-for-ended-job_). The job is still `failed` for a start that in fact succeeded. A transactional outbox would close that window. See [Consistency](06-consistency-and-idempotency.md#the-dual-write-problem).
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Why not upload the file to the API and have it write to S3?</strong></summary>
+
+Every byte would pass through the API process: long requests, memory or disk pressure, and large uploads starving small requests. A signed POST lets S3 take the bytes and **enforce the limits itself** (type, size, key, expiry).
+
+</details>
+
+<details>
+<summary><strong>Why a presigned POST rather than a presigned PUT?</strong></summary>
+
+A PUT URL cannot limit the size. A POST policy has `content-length-range`, and here it is capped at the size the client declared, so a client cannot declare 1 KB and send 500 MB.
+
+</details>
+
+<details>
+<summary><strong>Why create the job from the S3 event instead of having the client call "create job" after the upload?</strong></summary>
+
+The client could crash or lie between the two calls, leaving an upload with no job or a job with no file. The event is produced by storage, so it exists only if the file does. It is delivered durably and retried. The job ID is embedded in the signed key, so the event carries its own idempotency key.
+
+</details>
+
+<details>
+<summary><strong>SQS delivers at least once. How do you avoid duplicate jobs and duplicate processing?</strong></summary>
+
+Two natural keys. `INSERT ... ON CONFLICT (id) DO NOTHING` on the job ID parsed from the key, and a workflow ID equal to the job ID with `REJECT_DUPLICATE`, so a second start is "already started", which counts as success. No dedup table, no lock, no FIFO queue. That gives exactly-once _effects_ on top of at-least-once delivery. See [Consistency](06-consistency-and-idempotency.md#idempotency-keys-that-already-exist).
+
+</details>
+
+<details>
+<summary><strong>Temporal is down when an upload event arrives. What happens?</strong></summary>
+
+The start fails within its 5-second deadline. The consumer leaves the message, SQS redelivers it after the 30-second visibility timeout, and after 5 deliveries (~2.5 min) the job is marked `failed`, "Could not start processing", with a guarded `queued → failed` update. If Temporal comes back in time, a later delivery starts the run.
+
+</details>
+
+<details>
+<summary><strong>What is a dead-letter queue for, and what is the risk of having one?</strong></summary>
+
+It sets aside messages that fail on every delivery (here, after 10), so they stop blocking work but are not lost. The risk is that nobody looks: a DLQ without visibility is delayed data loss. Here, an API page lists set-aside events without consuming them (visibility timeout 0) and redrives them with `StartMessageMoveTask`. That is safe because the consumer is idempotent. In production, add an alarm on its depth.
+
+</details>

@@ -8,6 +8,7 @@ Guidelines for coding agents and contributors working in this monorepo.
 - `packages/contracts` (`@repo/contracts`): Zod v4 schemas and inferred TypeScript types only. Zero DB or framework dependencies.
 - `packages/db` (`@repo/db`): Drizzle ORM schema, client factory, SQL migrations, and `runMigrations()`.
 - `apps/api` (`@repo/api`): NestJS 12 REST API (`nestjs-pino`, `helmet`, Vitest 4).
+- `apps/worker` (`@repo/worker`): NestJS 12 application context (no HTTP) hosting the Temporal workers, workflows and activities.
 - `apps/web` (`@repo/web`): TanStack Start (Vite 8, React 19, TanStack Router, TanStack Query, TanStack Form, Tailwind CSS v4, `ky`).
 - `apps/e2e` (`@repo/e2e`): Playwright E2E and API contract test suite.
 - `infra` (`@repo/infra`): AWS CDK app. `bin/` entry, `lib/` constructs and stacks, `test/` assertion tests (the one workspace whose tests are not co-located).
@@ -15,7 +16,7 @@ Guidelines for coding agents and contributors working in this monorepo.
 ## Strict Architectural Rules
 
 1. **ESM everywhere:** All workspaces use `"type": "module"`.
-2. **`.js` extensions in `NodeNext`:** Always use `.js` extensions on relative imports in `packages/contracts`, `packages/db`, `apps/api`, and `apps/e2e`.
+2. **`.js` extensions in `NodeNext`:** Always use `.js` extensions on relative imports in `packages/contracts`, `packages/db`, `apps/api`, `apps/worker`, and `apps/e2e`.
 3. **Dependency boundaries:**
    - `apps/web` MUST ONLY import `@repo/contracts` — never `@repo/db` or server-only packages.
    - `packages/contracts` MUST NOT import Drizzle, NestJS, or React.
@@ -53,7 +54,10 @@ pnpm turbo typecheck
 pnpm turbo lint
 pnpm turbo format:check
 pnpm turbo test
+pnpm turbo docs:check
 ```
+
+`docs:check` fails when a snippet in a feature README no longer matches its source file, or when a doc link or path leads nowhere. Update the README together with the code. Commands go in `docs/`, ideas in `concepts/`, and source snippets only in the feature READMEs (see `docs/adding-a-feature.md`).
 
 For schema changes:
 

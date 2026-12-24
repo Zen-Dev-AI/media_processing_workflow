@@ -17,11 +17,17 @@ This guide covers everything needed to run, inspect, reset, and troubleshoot the
 - **AWS CLI v2** — check with `aws --version`.
 - **An AWS account you can sign in to with IAM Identity Center (SSO)**, set up as a profile in `~/.aws/config` (`aws configure sso`). S3 and SQS come from a real AWS stage, not a local emulator; see [AWS Dev Stage](#aws-dev-stage-s3-and-sqs) for the one-time setup.
 
+Then install the dependencies:
+
+```bash
+pnpm install
+```
+
 ---
 
 ## 1. Environment Files
 
-The monorepo reads `.env` files per workspace. Copy all five templates before starting:
+The monorepo reads `.env` files per workspace. Copy all six templates before starting:
 
 **macOS / Linux:**
 
@@ -30,6 +36,7 @@ cp .env.example .env
 cp packages/db/.env.example packages/db/.env
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env
+cp apps/web/.env.development.local.example apps/web/.env.development.local
 cp apps/worker/.env.example apps/worker/.env
 ```
 
@@ -212,7 +219,7 @@ The `temporal` service runs `temporal server start-dev` from the official `tempo
 
 ### AWS Dev Stage (S3 and SQS)
 
-Uploads and upload events use real S3 and SQS in your AWS account, defined in CDK under `infra/` (see [Architecture](architecture.md)). There are two stages, each a CloudFormation stack with its own buckets, queues and app roles:
+Uploads and upload events use real S3 and SQS in your AWS account, defined in CDK under `infra/` (see [`infra/`](../infra/README.md)). Local work uses two stages, each a CloudFormation stack with its own buckets, queues and app roles:
 
 | Stage | Stack                | Used by                                | Web origin allowed by CORS |
 | ----- | -------------------- | -------------------------------------- | -------------------------- |
@@ -359,7 +366,7 @@ pnpm --filter @repo/web start
 
 ### Run the API and Worker as Containers
 
-The API and worker also build as container images: the same images a deployed stage runs (see `openspec/changes/containerize-apps/design.md`). Use this to check the images or to reproduce a deployed setup. `pnpm dev` stays the everyday workflow.
+The API and worker also build as container images: the same images a deployed stage runs (see [Architecture](architecture.md#container-images-appsapidockerfile-appsworkerdockerfile)). Use this to check the images or to reproduce a deployed setup. `pnpm dev` stays the everyday workflow.
 
 The containers run against the same Postgres and Temporal containers and the same `dev` AWS stage. They read the apps' own `.env` files; compose only overrides the database and Temporal addresses (which differ inside the compose network) and the FFmpeg paths (the worker image has its own FFmpeg).
 
@@ -386,7 +393,7 @@ pnpm --filter @repo/web dev
 
 ### Staging Stage (Deployed in AWS)
 
-`staging` is the one stage that runs the whole system in AWS, at a public HTTPS address: the API and worker on ECS Fargate, RDS PostgreSQL, Temporal Cloud and a CloudFront distribution in front (`openspec/changes/add-staging-stage/`). It's for walkthroughs: deploy it, use it, destroy it. It holds test data only, and destroying it deletes the database with no snapshot.
+`staging` is the one stage that runs the whole system in AWS, at a public HTTPS address: the API and worker on ECS Fargate, RDS PostgreSQL, Temporal Cloud and a CloudFront distribution in front. It's for walkthroughs: deploy it, use it, destroy it. It holds test data only, and destroying it deletes the database with no snapshot.
 
 Before the first deploy:
 
@@ -565,3 +572,23 @@ pnpm test:e2e
 | Staging deploy waits, then reports that the API service rolled back                                                                          | A new API task never got healthy. Check the API log group: the `migrate/...` stream for a failed migration, the `api/...` stream for a startup error. ECS service events say why tasks stopped.                                                                                            |
 | Staging worker keeps restarting with `Request unauthorized` from Temporal                                                                    | The API key is wrong or expired, or was created less than a few minutes ago. Fix the secret's value, then force a new deployment of the worker service.                                                                                                                                    |
 | TypeScript complains about missing exports from `@repo/contracts` or `@repo/db`                                                              | Clean and rebuild workspace outputs: `pnpm clean && pnpm build`.                                                                                                                                                                                                                           |
+
+---
+
+## 7. Common Root Commands
+
+| Command             | Description                                                           |
+| ------------------- | --------------------------------------------------------------------- |
+| `pnpm dev`          | Start all workspaces in watch/dev mode                                |
+| `pnpm build`        | Build all packages and apps via Turborepo                             |
+| `pnpm lint`         | Run type-aware Oxlint across all workspaces                           |
+| `pnpm format`       | Format project files with Oxfmt                                       |
+| `pnpm format:check` | Check formatting with Oxfmt (or `pnpm turbo format:check`)            |
+| `pnpm typecheck`    | Run TypeScript typechecking across all workspaces                     |
+| `pnpm test`         | Run Vitest unit tests across workspaces                               |
+| `pnpm db:generate`  | Generate a new Drizzle SQL migration from `packages/db/src/schema.ts` |
+| `pnpm db:migrate`   | Apply pending Drizzle migrations to PostgreSQL                        |
+| `pnpm db:push`      | Push schema directly to PostgreSQL (dev prototyping only)             |
+| `pnpm test:e2e`     | Run the Playwright E2E test suite                                     |
+| `pnpm docs:check`   | Check the snippets, links and paths in the Markdown docs              |
+| `pnpm clean`        | Remove build artifacts across all workspaces                          |

@@ -39,7 +39,7 @@ Using the same words in code, UI, specs and conversation removes a whole class o
 | **Set-aside event**   | An upload event that failed on every delivery and was moved to the dead-letter queue. Kept, not lost.                                                     | `SetAsideEventQueue`                       |
 | **Redrive**           | Moving set-aside events back to the upload event queue for another try.                                                                                   | `StartMessageMoveTask`                     |
 | **Reconcile**         | Bringing a job's status in line with a workflow run that ended without the workflow recording it (completed, failed, terminated, timed out or cancelled). | `reconcileJobs` workflow                   |
-| **Stage**             | One deployed copy of the AWS resources: `dev` for the local apps, `e2e` for the test suite.                                                               | `MediaIngestionStack`                      |
+| **Stage**             | One deployed copy of the AWS resources: `dev` for the local apps, `e2e` for the test suite, `staging` for running everything in AWS.                      | `MediaIngestionStack`                      |
 
 ## The job state machine
 
@@ -59,28 +59,7 @@ stateDiagram-v2
   failed --> [*]
 ```
 
-From `packages/contracts/src/jobs.ts`:
-
-```ts
-// Lifecycle: queued -> running -> awaiting_review -> succeeded | rejected.
-// A job fails instead (running -> failed) when a step fails, and
-// queued -> failed when processing cannot be started after retries.
-export const JOB_STATUSES = [
-  'queued',
-  'running',
-  'awaiting_review',
-  'succeeded',
-  'rejected',
-  'failed',
-] as const;
-
-/** Statuses a job never leaves. */
-export const FINAL_JOB_STATUSES: readonly JobStatus[] = [
-  'succeeded',
-  'rejected',
-  'failed',
-];
-```
+The statuses, and which of them are final, are defined once in `packages/contracts/src/jobs.ts`. The API, the worker and the web app all import them.
 
 Design notes:
 
@@ -129,10 +108,11 @@ stateDiagram-v2
 
 Business rules encoded in the graph (`apps/worker/src/workflows/plan.ts`):
 
-- **Audio-only sources** get only `preview` (AAC audio in an MP4 container). Thumbnail, HLS and the playlist are `skipped`.
+- **Audio-only sources** get a `preview` (AAC audio in an MP4 container) and `captions`. Thumbnail, HLS and the playlist are `skipped`.
 - **Never upscale.** A rendition taller than the source is `skipped`, except `hls_360p`, which always runs so every video has a stream.
 - **A failed output does not stop the others.** A broken preview still leaves a playable HLS stream, so the operator can see what worked. The job fails only after every output step has ended, with the first failure in step order as its message (for example `preview: Transcoding failed`, or `thumbnail: Could not create the thumbnail`).
 - **Captions never decide the job.** `captions` is an analysis step: a reviewer can judge a stream without it, so a Transcribe outage shows as a `failed` step and the job still reaches review (_add-captions D5_).
+- **Captions need speech and a limit.** `captions` is `skipped` for a source with no audio or over an hour long.
 - **`skipped` keeps the graph stable.** The graph never changes shape per job. The UI always shows ten nodes, and `skipped` means "not needed here". The alternative, a dynamic graph, would make every job page look different and the code that draws it harder (_pipeline D1_).
 
 ## Functional requirements
@@ -140,7 +120,7 @@ Business rules encoded in the graph (`apps/worker/src/workflows/plan.ts`):
 1. A signed-in user can upload an audio or video file of up to 500 MiB.
 2. A finished upload becomes exactly one job, however often its event is delivered.
 3. Each job runs the step graph, records each step's status, attempt, progress and last error, and stores its outputs.
-4. Outputs: a JPEG thumbnail, a preview (H.264/AAC MP4, or AAC audio only), and HLS at 360p, 720p and 1080p where the source allows, with a master playlist.
+4. Outputs: a JPEG thumbnail, a preview (H.264/AAC MP4, or AAC audio only), and HLS at 360p, 720p and 1080p where the source allows, with a master playlist. Captions (WebVTT) when the source has audio and is at most an hour long.
 5. A reviewer approves a job, or rejects it with a required note. A decision is accepted only while the job awaits review, and only once.
 6. The jobs list and job page update within about two seconds of any change, without reloading.
 7. Failed jobs show a short, human-readable reason. They never show a stack trace.
@@ -182,7 +162,7 @@ These numbers are illustrative: the project is single-user today, and the k6 loa
 
 **Database**
 
-- Writes per job: 1 job insert, 9 step inserts, about 30 status updates, plus progress updates every 2 s per running transcode (300 s ÷ 2 s × 4 steps ≈ 600). So **~650 small writes per job**, about 650,000 a day, or under 8 per second on average. Postgres handles that easily.
+- Writes per job: 1 job insert, 10 step inserts, about 30 status updates, plus progress updates every 2 s per running transcode (300 s ÷ 2 s × 4 steps ≈ 600). So **~650 small writes per job**, about 650,000 a day, or under 8 per second on average. Postgres handles that easily.
 - Each write fires a `NOTIFY`. The API batches these per 250 ms window, so browser traffic does not grow with the write rate ([Live updates](07-live-updates.md)).
 
 **Temporal**
@@ -195,3 +175,28 @@ These numbers are illustrative: the project is single-user today, and the k6 loa
 - Egress: playback goes from S3 (later through CloudFront) straight to browsers. The API serves only playlists, which are a few KB each.
 
 The estimate's conclusion matches the architecture. The expensive resources are worker CPU and S3 storage, and both scale independently of the API and the database.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Why are `rejected` and `failed` two different statuses?</strong></summary>
+
+A rejection is a decision about outputs that work. A failure is a technical problem. An operator reacts to one and not the other, and the run agrees: a rejection completes it, a failure fails it.
+
+</details>
+
+<details>
+<summary><strong>Which resources would a hundred times more uploads use up first?</strong></summary>
+
+Worker CPU, then storage. Each job costs 15 to 20 CPU-minutes and about 600 MB, but only around 650 small database writes. That is why transcodes have their own queue, and why the API never touches file bytes.
+
+</details>
+
+<details>
+<summary><strong>Why does every job show ten steps, even an audio file?</strong></summary>
+
+A fixed graph keeps the page, the queries and the tests the same for every job. A step that is not needed is `skipped`, which also tells the user it was left out on purpose.
+
+</details>

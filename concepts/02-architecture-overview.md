@@ -108,13 +108,13 @@ sequenceDiagram
   A->>T: start processJob (workflowId = jobId)
   A->>Q: DeleteMessage
   T->>K: workflow task
-  K->>P: markRunning (+ 9 pending steps)
+  K->>P: markRunning (+ 10 pending steps)
   K->>M: promote (copy, then delete the upload)
   K->>M: probe (ffprobe on a signed URL)
   par outputs side by side
     K->>M: thumbnail
   and
-    K->>M: preview (transcode queue)
+    K->>M: preview (transcode queue), then captions (Amazon Transcribe)
   and
     K->>M: HLS renditions (transcode queue), then playlist
   end
@@ -147,13 +147,12 @@ sequenceDiagram
   +-----------------------------------+                +-------------------------------+
 ```
 
-**Planned (deployed stage).** Same code, different configuration ([Scaling and evolution](11-scaling-and-evolution.md#the-planned-deployment)):
+**Staging (deployed for walkthroughs, then destroyed).** The same code with different configuration ([Scaling and evolution](11-scaling-and-evolution.md#the-deployed-stage)):
 
-- the web app as static files on S3 behind CloudFront;
-- the API and worker as separate ECS services (the transcode queue can become a third service from the worker's image once the worker gets a setting to poll only one queue; today it always polls both), each with its task role (the same IAM statements, with the trust principal changed to `ecs-tasks.amazonaws.com`);
-- Aurora PostgreSQL, with the `LISTEN` connection going direct rather than through RDS Proxy;
-- Temporal Cloud instead of the dev server;
-- CloudFront in front of the media bucket.
+- the web app as static files on S3 behind CloudFront, which also sends `/api/*` to a load balancer in front of the API;
+- the API and worker as separate ECS Fargate services, each with its own task role (the same IAM statements, trusted by ECS instead of the developer's sign-in);
+- RDS PostgreSQL instead of the Docker container, migrated before each new API task serves;
+- Temporal Cloud instead of the dev server.
 
 ## Technology choices and their tradeoffs
 
@@ -221,13 +220,42 @@ Each choice below lists what was picked, the main alternatives, and why. The ful
 
 ## Where to look in the code
 
-| Concern                   | Start reading                                                                                                |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Step graph and vocabulary | `packages/contracts/src/steps.ts`, `jobs.ts`, `uploads.ts`, `processing.ts`                                  |
-| Schema and triggers       | `packages/db/src/schema.ts`, `packages/db/drizzle/0005_*.sql`, `0006_*.sql`                                  |
-| Upload to job             | `apps/api/src/uploads/`, `apps/api/src/ingestion/`, `apps/api/src/jobs/job-workflow.starter.ts`              |
-| The workflow              | `apps/worker/src/workflows/process-job.workflow.ts`, `plan.ts`, `review-gate.ts`                             |
-| Status writes             | `apps/worker/src/activities/job-status.activities.ts`, `apps/worker/src/steps/`                              |
-| Transcoding               | `apps/worker/src/activities/output.activities.ts`, `apps/worker/src/transcode/`                              |
-| Live updates              | `apps/api/src/job-events/`, `apps/web/src/api/job-events.ts`, `pages/_signed-in/jobs/lib/job-invalidator.ts` |
-| Infrastructure and IAM    | `infra/lib/constructs/`, `infra/lib/stacks/media-ingestion-stack.ts`                                         |
+Each main folder has a README that walks through its files, its data flow and its key code:
+
+| Concern                    | Read                                                                                                                                                                 |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vocabulary and step graph  | `packages/contracts/src/steps.ts`, `jobs.ts`, `uploads.ts`, `processing.ts`                                                                                          |
+| Schema and triggers        | [`packages/db`](../packages/db/README.md)                                                                                                                            |
+| Upload to job              | [`uploads`](../apps/api/src/uploads/README.md), [`ingestion`](../apps/api/src/ingestion/README.md), [`set-aside-events`](../apps/api/src/set-aside-events/README.md) |
+| The workflow               | [`workflows`](../apps/worker/src/workflows/README.md), [`reconcile`](../apps/worker/src/reconcile/README.md)                                                         |
+| Work and status writes     | [`activities`](../apps/worker/src/activities/README.md), [`steps`](../apps/worker/src/steps/README.md)                                                               |
+| Media                      | [`transcode`](../apps/worker/src/transcode/README.md), [`transcribe`](../apps/worker/src/transcribe/README.md)                                                       |
+| Reading and reviewing jobs | [API `jobs`](../apps/api/src/jobs/README.md), [the job page](../apps/web/src/pages/_signed-in/jobs/$jobId/README.md)                                                 |
+| Live updates               | [API `job-events`](../apps/api/src/job-events/README.md), [the jobs page](../apps/web/src/pages/_signed-in/jobs/README.md)                                           |
+| Sign-in                    | [API `auth`](../apps/api/src/auth/README.md), [web `auth`](../apps/web/src/auth/README.md)                                                                           |
+| Infrastructure and IAM     | [`infra`](../infra/README.md)                                                                                                                                        |
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Temporal is down. What still works?</strong></summary>
+
+Reading jobs, signing uploads and uploading, because none of them needs Temporal. Upload events wait in SQS for a few minutes before their jobs are marked `failed`. Reviews answer `503`.
+
+</details>
+
+<details>
+<summary><strong>Messages here carry IDs, not data. What does that buy?</strong></summary>
+
+A late or repeated message cannot overwrite newer data, since the receiver always reads the current state. It also keeps messages small, and keeps access rules in one place.
+
+</details>
+
+<details>
+<summary><strong>Why is Temporal not hidden behind an interface, when S3 and ffmpeg are?</strong></summary>
+
+Workflows are written in its programming model: replay, activities, updates. An interface would either leak all of that or offer so little that Temporal was not worth having. Storage and transcoding are small, replaceable calls.
+
+</details>

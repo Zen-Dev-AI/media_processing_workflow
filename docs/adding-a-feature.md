@@ -51,12 +51,21 @@ Build each feature as a vertical slice: contracts, database, API, web app, e2e t
 2. Add `apps/e2e/tests/<entity>.spec.ts` covering both the browser user flow and API contract validation with `@repo/contracts`.
    - Reference: `apps/e2e/tests/jobs.spec.ts` (page flows) and `apps/e2e/tests/uploads.spec.ts` (API contracts).
 
-## Step 6: Verify
+## Step 6: Write the Feature README
+
+A main feature folder gets a `README.md` of 30 to 100 lines next to its code: files, data flow, key code, what isn't obvious, and something to try. Start from [`uploads`](../apps/api/src/uploads/README.md).
+
+- Put a ``From `file.ts`:`` line right above each snippet, and a `// ...` line where you leave lines out. `pnpm docs:check` fails when a snippet no longer matches its file.
+- Source snippets belong only in these READMEs. `docs/` holds commands and `concepts/` holds ideas; link to the README from there.
+
+## Step 7: Verify
 
 ```bash
 pnpm turbo build
 pnpm turbo typecheck
 pnpm turbo lint
+pnpm turbo format:check
 pnpm turbo test
+pnpm turbo docs:check
 pnpm test:e2e
 ```

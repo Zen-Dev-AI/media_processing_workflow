@@ -49,18 +49,7 @@ refresh(T3)  -> 401 "Refresh token invalid"
 
 The store (`DrizzleRefreshTokenStore`) does each once-only decision as a **single conditional `UPDATE ... RETURNING`**, so two concurrent refreshes with the same token cannot both succeed, even on different API instances. Tokens are stored as SHA-256 hashes, so a database leak does not leak sessions. The family's absolute lifetime (7 days from sign-in) caps how long a stolen token family can last however often it rotates.
 
-A known side effect: two tabs refreshing at the exact same moment send the same cookie twice, and the second is treated as reuse. The web client makes refresh **single-flight** within a tab, so concurrent 401s share one call:
-
-```ts
-// apps/web/src/auth/session.ts
-refresh(): Promise<boolean> {
-  pendingRefresh ??= refreshTokens()
-    .then((tokens) => { session.start(tokens); return true; })
-    .catch(() => { session.clear(); return false; })
-    .finally(() => { pendingRefresh = null; });
-  return pendingRefresh;
-},
-```
+A known side effect: two tabs refreshing at the exact same moment send the same cookie twice, and the second is treated as reuse. The web client makes refresh **single-flight** within a tab, so concurrent 401s share one call ([web `auth/`](../apps/web/src/auth/README.md)).
 
 Across tabs the race remains, and the accepted outcome is that both tabs are sent to sign in (_authentication, Failure modes_).
 
@@ -68,7 +57,7 @@ Across tabs the race remains, and the accepted outcome is that both tabs are sen
 
 - **Every route requires a signed-in user** unless it is explicitly marked `@Public()` (health, sign-up, sign-in, refresh, revoke). A forgotten decorator then shows up as a 401 in tests, not as a silently public route (_authentication D6_).
 - **Passwords** are hashed with scrypt. Lengths are 8–128 characters with no composition rules, following NIST SP 800-63B.
-- **No account enumeration.** Sign-in runs the password check even when the email is unknown (`PasswordHasher.verify(password, undefined)`), so response timing does not reveal which emails have accounts, and both failures return one message.
+- **Sign-in does not reveal accounts.** It runs the password check even when the email is unknown (`PasswordHasher.verify(password, undefined)`), so response timing does not reveal which emails have accounts, and both failures return one message. Sign-up does reveal them: a taken email answers `409`. Hiding that would need a confirmation email, which this app does not send.
 - **Emails are normalized** (trimmed, NFC, lower-cased) before the unique index, so `Ada@Example.com` and `ada@example.com` cannot be two accounts.
 - **`JWT_SECRET` must be at least 32 bytes**, or env validation stops the API from starting.
 - **The development user** (`DEV_USER_EMAIL`, `DEV_USER_PASSWORD`) is refused by env validation when `NODE_ENV=production`, and the seeder runs only when `NODE_ENV=development`. Two independent locks (_add-dev-user D2_).
@@ -98,7 +87,7 @@ Both answer `429`.
 
 This holds as long as requests come through this stage's CloudFront. The load balancer accepts connections from any CloudFront distribution, so someone could point their own at it and rewrite the header there. A secret header that CloudFront adds and the load balancer checks would close that; it is a known gap.
 
-The counters are in process memory, so with several API instances each instance counts separately, and the effective limit multiplies. A deployed stage needs a shared store (Redis) or edge rate limiting (AWS WAF). This is a known gap.
+The counters are in process memory, so with several API instances each instance counts separately, and the effective limit multiplies. Staging runs one instance, so it is not a problem yet. A second one would need a shared store (Redis) or edge rate limiting (AWS WAF).
 
 ## Least-privilege IAM per app
 
@@ -129,16 +118,9 @@ What to notice:
 
 ### No long-lived keys anywhere
 
-The apps assume their role in code, with credentials chained from the developer's SSO sign-in:
+Each app assumes its own role in code, with credentials chained from the developer's SSO sign-in ([`infra/`](../infra/README.md)).
 
-```ts
-fromTemporaryCredentials({
-  params: { RoleArn: AWS_ROLE_ARN, RoleSessionName: 'media-api' },
-  masterCredentials: fromNodeProviderChain({ profile: AWS_PROFILE }),
-});
-```
-
-Temporary credentials last an hour and refresh automatically. The role session name shows up in CloudTrail, so app calls can be told apart from the developer's own. On a deployed stage, `AWS_ROLE_ARN` is left unset and the default chain picks up the ECS task role, with the same statements and only a different trust principal (_aws-environment D6_). There are no access keys in `.env` files, ever.
+Temporary credentials last an hour and refresh automatically. The role session name shows up in CloudTrail, so app calls can be told apart from the developer's own. On staging, `AWS_ROLE_ARN` is left unset and the default chain picks up the ECS task role, with the same statements and only a different trust principal (_aws-environment D6_). There are no access keys in `.env` files, ever.
 
 ### Resource hardening
 
@@ -175,3 +157,28 @@ In production, the next layer would be running the transcoder in a sandbox: a se
 | Insider sees all jobs          | —                                                                                              | **No authorization yet**: every signed-in user sees every job (single-user app) |
 
 The last row is the biggest gap and is deliberate: the project is single-user. Adding tenants means an `owner_id` (or `team_id`) on `jobs`, filtering every query by it, checking it in the review and playlist routes, and filtering SSE events per user. The events are invalidations, so the stream itself leaks only job IDs. Still, a per-user filter in `JobEventStreams` would be needed.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Where do you keep tokens in a SPA, and why?</strong></summary>
+
+The access token (15 min) in memory. The refresh token (7 days) in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie scoped to `/auth/token`. It rotates on every use, and reuse revokes the whole sign-in. `localStorage` would let any XSS read a long-lived credential.
+
+</details>
+
+<details>
+<summary><strong>The API signs uploads but the browser uploads. Why does the API need s3:PutObject?</strong></summary>
+
+S3 checks the **signer's** permissions when a presigned request is used. Signing counts as acting. The same reason gives the API `s3:GetObject` on outputs, and only on outputs, so it can never sign a link to a source file.
+
+</details>
+
+<details>
+<summary><strong>Users upload arbitrary files that you feed to ffmpeg. What are the risks and defenses?</strong></summary>
+
+Parser exploits, local file reads through crafted playlists, resource exhaustion and command injection. Defenses here: a whitelist of real media formats, so a playlist is refused before ffmpeg opens what it names; `execFile` and `spawn` without a shell; a protocol whitelist; timeouts and concurrency caps, per-attempt temp folders, filenames kept out of keys and paths, and sanitized error messages. The next layer is sandboxing the transcoder: its own container, no network beyond S3, and a read-only root filesystem.
+
+</details>

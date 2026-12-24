@@ -77,34 +77,7 @@ erDiagram
   }
 ```
 
-The schema is in `packages/db/src/schema.ts`. Status columns are typed from the contracts, so TypeScript rejects an unknown status at every write site:
-
-```ts
-export const jobs = pgTable(
-  'jobs',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    status: varchar('status', { length: 20 })
-      .$type<JobStatus>()
-      .notNull()
-      .default('queued'),
-    // ...
-    mediaMetadata: jsonb('media_metadata').$type<MediaMetadata>(),
-    reviewDecision: varchar('review_decision', {
-      length: 10,
-    }).$type<ReviewDecision>(),
-    // ...
-  },
-  (table) => [
-    // GET /jobs pages newest first by (created_at, id), read backward.
-    index('jobs_created_at_id_idx').on(table.createdAt, table.id),
-    // The reconciler's queue: open jobs by when they were last seen alive.
-    index('jobs_reconcile_due_idx')
-      .on(sql`greatest(updated_at, reconciled_at)`)
-      .where(sql`status in ('queued', 'running', 'awaiting_review')`),
-  ],
-);
-```
+The schema is in [`packages/db`](../packages/db/README.md). Status columns are typed from the contracts, so TypeScript rejects an unknown status at every write site. Two indexes on `jobs` serve one reader each: one pages the jobs list, the other finds open jobs for the reconciler.
 
 ## Design decisions, table by table
 
@@ -189,13 +162,38 @@ The choices behind it:
 
 ## Migrations
 
-Drizzle generates SQL migrations from the schema (`pnpm db:generate`). Triggers are not part of Drizzle's schema model, so the notification triggers are hand-written custom migrations (`0005_notify_job_changed.sql`, then `0006_notify_job_changed_parts.sql`, which replaces only the function body). Migrations are applied with `pnpm db:migrate` (`runMigrations()` in `@repo/db`) before the apps start. The apps never migrate on their own, so a deploy has a clear "migrate, then roll out" order. That matters once several API instances start at the same time.
+Drizzle generates SQL migrations from the schema (`pnpm db:generate`). Triggers are not part of Drizzle's schema model, so the notification triggers are hand-written custom migrations (`0005_notify_job_changed.sql`, then `0006_notify_job_changed_parts.sql`, and `0007_harden_for_growth.sql`, which replace only the function body). Migrations are applied with `pnpm db:migrate` (`runMigrations()` in `@repo/db`) before the apps start. The apps never migrate on their own, so a deploy has a clear "migrate, then roll out" order. That matters once several API instances start at the same time.
 
 Two lessons from the history:
 
 - **Adding `NOT NULL` columns to a table with rows needs a plan.** When jobs gained their source columns, the migration started with `DELETE FROM jobs;` because the earlier placeholder rows could not satisfy `NOT NULL`. That was acceptable only because those rows were local test data. In production you would add the column nullable, backfill it, then add the constraint.
-- **Behavior in the database is easy to miss.** The triggers carry a comment, and `docs/architecture.md` and these docs describe them. Anyone who reads only the TypeScript would never learn that every write sends a notification.
+- **Behavior in the database is easy to miss.** The triggers carry a comment, and the [`packages/db` README](../packages/db/README.md) describes them. Anyone who reads only the TypeScript would never learn that every write sends a notification.
 
 ## Testing the data layer
 
 Code whose correctness lives in SQL, such as the guarded writes and the trigger, is tested against **PGlite**, which is Postgres compiled to WebAssembly, with the real migrations applied (_walking-skeleton D13_). Mocking the query builder would test nothing, because the guard _is_ the SQL. The auth spike showed that PGlite even catches the concurrency bugs that matter here: a deliberately racy read-then-write token spend failed the concurrency tests on both PGlite and real Postgres, because statements interleave at every `await`.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Temporal already knows each run's state. Why store status in Postgres?</strong></summary>
+
+Relational queries for the UI (lists, joins, filters), data that outlives Temporal's history retention, decoupling the UI from the orchestration engine, and a natural place for business data such as reviews and metadata. The price is two systems that can disagree, closed with guarded writes, unlimited retries on status writes and a reconciler.
+
+</details>
+
+<details>
+<summary><strong>Why one row per step instead of a JSON array on the job?</strong></summary>
+
+Four transcodes write progress concurrently. A shared JSON document would need read-modify-write and would lose updates. Separate rows mean independent updates, a simple per-row guard, and a natural primary key that makes creating the rows idempotent.
+
+</details>
+
+<details>
+<summary><strong>Why is there no outputs table?</strong></summary>
+
+Every output key is derived from the job ID, and an output exists exactly when its step succeeded, because the file is uploaded before the step is marked succeeded. A table would be a second source of truth that could disagree. Derive, don't store.
+
+</details>
