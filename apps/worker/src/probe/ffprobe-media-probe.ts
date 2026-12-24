@@ -8,11 +8,16 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { MediaMetadata } from '@repo/contracts/uploads';
 import type { EnvConfig } from '../config/env.schema.js';
+import { ACCEPTED_FORMAT_ARGS } from './accepted-formats.js';
 import {
   FfprobeOutputSchema,
   summarizeFfprobeOutput,
 } from './ffprobe-output.js';
-import { type MediaProbe, UnsupportedMediaError } from './media-probe.js';
+import {
+  type MediaProbe,
+  UNACCEPTED_FORMAT_MESSAGE,
+  UnsupportedMediaError,
+} from './media-probe.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,6 +26,8 @@ const FFPROBE_MAX_BUFFER = 10 * 1024 * 1024;
 
 /** What ffprobe prints when the input is not a format it can read. */
 const INVALID_DATA = 'Invalid data found when processing input';
+/** What it prints when `-format_whitelist` refuses the format. */
+const FORMAT_REFUSED = 'Format not on whitelist';
 
 /** Result of running ffprobe; failures carry exec's error fields. */
 export interface FfprobeRun {
@@ -67,8 +74,9 @@ export class FfprobeMediaProbe implements MediaProbe, OnApplicationBootstrap {
         [
           '-v',
           'error',
-          // A crafted file (e.g. a playlist) must not make ffprobe open local
-          // files or other protocols.
+          // A crafted file (e.g. a playlist) must not make ffprobe open other
+          // files or URLs.
+          ...ACCEPTED_FORMAT_ARGS,
           '-protocol_whitelist',
           'http,https,tcp,tls',
           '-print_format',
@@ -117,6 +125,9 @@ export class FfprobeMediaProbe implements MediaProbe, OnApplicationBootstrap {
       );
     }
     const stderr = err.stderr ?? '';
+    if (stderr.includes(FORMAT_REFUSED)) {
+      return new UnsupportedMediaError(UNACCEPTED_FORMAT_MESSAGE);
+    }
     if (stderr.includes(INVALID_DATA)) {
       return new UnsupportedMediaError();
     }

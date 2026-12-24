@@ -186,15 +186,15 @@ catch (err) {
 
 A spike finding worth remembering: the SDK types a plain `Error` by its **class name** (`UnsupportedMediaError`), not by its `name` property, so listing `'UnsupportedMedia'` in the retry policy's `nonRetryableErrorTypes` silently did not match. Creating the `ApplicationFailure` explicitly avoids the guesswork (_ingestion D8_).
 
-| Error                                   | Thrown by         | Retryable? | Job message                                                                 |
-| --------------------------------------- | ----------------- | ---------- | --------------------------------------------------------------------------- |
-| `SourceMissing`                         | `promoteSource`   | No         | `promote: Uploaded file is no longer available`                             |
-| `UnsupportedMedia`                      | `probeMedia`      | No         | `probe: Unsupported media: no audio or video stream found`                  |
-| `MediaToolsMissing`                     | output activities | No         | `thumbnail: Media tools are not available on the worker`                    |
-| ffmpeg non-zero exit                    | transcoder        | Yes (3)    | `preview: Transcoding failed` (`thumbnail: Could not create the thumbnail`) |
-| S3 or network error in promote or probe | storage adapters  | Yes        | First line of the error, made safe                                          |
-| Storing an output fails                 | output activities | Yes        | `<step>: Could not store the output`                                        |
-| Activity timeout                        | Temporal          | Yes        | `Timed out`                                                                 |
+| Error                                   | Thrown by         | Retryable? | Job message                                                                                         |
+| --------------------------------------- | ----------------- | ---------- | --------------------------------------------------------------------------------------------------- |
+| `SourceMissing`                         | `promoteSource`   | No         | `promote: Uploaded file is no longer available`                                                     |
+| `UnsupportedMedia`                      | `probeMedia`      | No         | `probe: Unsupported media: no audio or video stream found`, or `… this file format is not accepted` |
+| `MediaToolsMissing`                     | output activities | No         | `thumbnail: Media tools are not available on the worker`                                            |
+| ffmpeg non-zero exit                    | transcoder        | Yes (3)    | `preview: Transcoding failed` (`thumbnail: Could not create the thumbnail`)                         |
+| S3 or network error in promote or probe | storage adapters  | Yes        | First line of the error, made safe                                                                  |
+| Storing an output fails                 | output activities | Yes        | `<step>: Could not store the output`                                                                |
+| Activity timeout                        | Temporal          | Yes        | `Timed out`                                                                                         |
 
 Error messages shown to users are a **single safe line**: first non-empty line only, whitespace collapsed, at most 500 characters (`toSafeErrorMessage`). ffmpeg's stderr goes to the worker log, never to the user. That sanitizing happens where the data is written (the activity), so no caller can store a stack trace (_walking-skeleton D9_).
 
@@ -229,26 +229,33 @@ await this.update(jobId, step, {
 
 Rejected alternatives: wrapping every step in `markStepRunning` and `markStepSucceeded` activities (three times the activities, and still blind to attempts), or a Temporal interceptor that records every activity (more magic, and it would have to dig the job ID and step name out of arguments).
 
-## Heartbeats: noticing a dead worker quickly
+## Heartbeats: noticing a dead or stuck step quickly
 
-A 1080p transcode can take many minutes, so its `startToCloseTimeout` is 60 minutes. Without anything else, a worker that crashes mid-transcode would be noticed only after an hour. Heartbeats fix that. The activity reports progress to Temporal at most once a second, and Temporal fails the attempt if no heartbeat arrives within the 60-second `heartbeatTimeout`:
+A 1080p transcode can take many minutes, so its `startToCloseTimeout` is 60 minutes. Without anything else, a worker that crashes mid-transcode would be noticed only after an hour. Heartbeats fix that. The activity heartbeats at most once a second while it advances, and Temporal fails the attempt if no heartbeat arrives within the 60-second `heartbeatTimeout`:
 
 ```ts
-// apps/worker/src/activities/output.activities.ts (progressReporter)
-report: (percent: number): void => {
+// apps/worker/src/activities/heartbeat.ts (progressHeartbeat)
+return (percent) => {
+  lastPercent = percent ?? lastPercent;
   const now = Date.now();
-  if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS /* 1 s */ || percent === 100) {
-    lastHeartbeat = now;
-    ctx.heartbeat(percent);
+  if (now - lastSent >= HEARTBEAT_INTERVAL_MS /* 1 s */ || percent === 100) {
+    lastSent = now;
+    ctx.heartbeat(lastPercent);
   }
-  if (now - lastWrite >= PROGRESS_WRITE_INTERVAL_MS /* 2 s */ && percent < 100) {
-    lastWrite = now;
-    writes = writes.then(() => this.steps.recordProgress(jobId, step, percent)) /* … */;
-  }
-},
+};
 ```
 
-Progress comes from ffmpeg's `-progress pipe:1` output (`out_time_us` divided by the duration). Note the two separate rates: heartbeats every second (cheap, for liveness) and database writes every 2 seconds (more expensive, for the UI). A failed progress write is logged, never fatal, because progress is cosmetic.
+One heartbeat covers the whole attempt, and each part calls it when it has really moved (_harden-media-inputs-and-heartbeats D3, D4_):
+
+| Part      | Counts as moving                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| Download  | Bytes received from S3                                                                         |
+| Transcode | An ffmpeg progress block whose frame count, output size or position changed, duration or not   |
+| Upload    | Each 64 KiB sent to S3. The SDK's own progress event comes only once per finished part (5 MiB) |
+
+A timer would be simpler, but it only proves that the worker is alive. ffmpeg keeps printing progress blocks while its input is stuck, so blocks that repeat the same numbers are ignored and a stuck step times out. When Temporal cancels the activity, the download, ffmpeg and the upload all stop.
+
+The percentage comes from ffmpeg's `-progress pipe:1` output (`out_time_us` divided by the duration). A file with no known duration, such as a browser recording, has no percentage until it ends, but it still heartbeats. Note the two separate rates: heartbeats every second (cheap, for liveness) and database writes every 2 seconds (more expensive, for the UI). A failed progress write is logged, never fatal, because progress is cosmetic.
 
 The thumbnail has no progress to report, so it heartbeats on a 5-second timer with a 30-second timeout. That only proves the worker is alive. A stuck ffmpeg is still caught by `startToCloseTimeout`.
 

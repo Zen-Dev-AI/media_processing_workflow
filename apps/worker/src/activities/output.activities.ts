@@ -15,11 +15,13 @@ import {
 } from '@repo/contracts/uploads';
 import { Context } from '@temporalio/activity';
 import { ApplicationFailure } from '@temporalio/common';
+import { UnsupportedMediaError } from '../probe/media-probe.js';
 import { StepRecorder } from '../steps/step-recorder.js';
 import {
   HLS_PLAYLIST_CONTENT_TYPE,
   MEDIA_STORAGE,
   type MediaStorage,
+  type TransferOptions,
 } from '../storage/media-storage.js';
 import {
   MEDIA_TRANSCODER,
@@ -30,10 +32,9 @@ import {
   TRANSCODE_FAILED_MESSAGE,
 } from '../transcode/media-transcoder.js';
 import type { OutputActivitiesApi } from './activities.js';
+import { progressHeartbeat } from './heartbeat.js';
 import { withWorkDir } from './work-dir.js';
 
-/** Heartbeats at most this often while a transcode reports progress. */
-export const HEARTBEAT_INTERVAL_MS = 1_000;
 /** How often the thumbnail heartbeats; it has no progress to report. */
 export const THUMBNAIL_HEARTBEAT_INTERVAL_MS = 5_000;
 /** Progress is written to the step at most this often (spec: every 5 s). */
@@ -45,9 +46,9 @@ export const STORE_FAILED_MESSAGE = 'Could not store the output';
  * The output steps of processJob (add-processing-pipeline design D5). Each
  * attempt runs inside StepRecorder, works in its own temp folder (removed
  * afterwards, success or not), and uploads what FFmpeg made. Transcodes
- * download the source into that folder first (harden-for-growth D3). All of
- * them heartbeat, so Temporal notices a dead worker within the heartbeat
- * timeout.
+ * download the source into that folder first (harden-for-growth D3). They
+ * heartbeat only while they advance, so Temporal notices a stalled step as
+ * well as a dead worker within the heartbeat timeout.
  */
 @Injectable()
 export class OutputActivities implements OutputActivitiesApi {
@@ -93,7 +94,9 @@ export class OutputActivities implements OutputActivitiesApi {
         THUMBNAIL_FAILED_MESSAGE,
       );
       await this.store(() =>
-        this.storage.putOutputFile(thumbnailKey(jobId), file, 'image/jpeg'),
+        this.storage.putOutputFile(thumbnailKey(jobId), file, 'image/jpeg', {
+          signal: ctx.cancellationSignal,
+        }),
       );
     });
   }
@@ -105,7 +108,11 @@ export class OutputActivities implements OutputActivitiesApi {
       await this.transcode(
         async () =>
           this.transcoder.preview(
-            await this.download(jobId, dir, ctx),
+            await this.download(
+              jobId,
+              dir,
+              transferOptions(ctx, progress.beat),
+            ),
             file,
             metadata,
             { onProgress: progress.report, signal: ctx.cancellationSignal },
@@ -118,6 +125,7 @@ export class OutputActivities implements OutputActivitiesApi {
           previewKey(jobId),
           file,
           metadata.video ? 'video/mp4' : 'audio/mp4',
+          transferOptions(ctx, progress.beat),
         ),
       );
     });
@@ -137,7 +145,11 @@ export class OutputActivities implements OutputActivitiesApi {
       await this.transcode(
         async () =>
           this.transcoder.hlsRendition(
-            await this.download(jobId, dir, ctx),
+            await this.download(
+              jobId,
+              dir,
+              transferOptions(ctx, progress.beat),
+            ),
             out,
             rendition,
             metadata,
@@ -147,7 +159,12 @@ export class OutputActivities implements OutputActivitiesApi {
       );
       await progress.flushed();
       await this.store(() =>
-        this.storage.putHlsRendition(jobId, rendition.name, out),
+        this.storage.putHlsRendition(
+          jobId,
+          rendition.name,
+          out,
+          transferOptions(ctx, progress.beat),
+        ),
       );
     });
   }
@@ -181,26 +198,15 @@ export class OutputActivities implements OutputActivitiesApi {
   /**
    * Downloads the source into the attempt's work folder and returns its
    * path (harden-for-growth D3). Transcodes can run for up to an hour,
-   * longer than a signed URL is sure to work. Heartbeats while bytes
-   * arrive, so a stalled download is noticed like a stalled transcode.
+   * longer than a signed URL is sure to work.
    */
   private async download(
     jobId: string,
     dir: string,
-    ctx: Context,
+    options: TransferOptions,
   ): Promise<string> {
     const path = join(dir, 'source');
-    let lastHeartbeat = 0;
-    await this.storage.downloadSource(jobId, path, {
-      signal: ctx.cancellationSignal,
-      onData: () => {
-        const now = Date.now();
-        if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
-          lastHeartbeat = now;
-          ctx.heartbeat();
-        }
-      },
-    });
+    await this.storage.downloadSource(jobId, path, options);
     return path;
   }
 
@@ -219,20 +225,20 @@ export class OutputActivities implements OutputActivitiesApi {
   }
 
   /**
-   * Heartbeats with the percentage (throttled), and writes it to the step
-   * row less often. A failed progress write is logged, never fatal.
+   * `beat` is the step's one heartbeat, for its transfers to call.
+   * `report` heartbeats with the percentage and writes it to the step row,
+   * less often. A failed progress write is logged, never fatal.
    */
   private progressReporter(jobId: string, step: StepName, ctx: Context) {
-    let lastHeartbeat = 0;
+    const beat = progressHeartbeat(ctx);
     let lastWrite = 0;
     let writes: Promise<void> = Promise.resolve();
     return {
-      report: (percent: number): void => {
+      beat,
+      report: (percent: number | null): void => {
+        beat(percent);
+        if (percent === null) return;
         const now = Date.now();
-        if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS || percent === 100) {
-          lastHeartbeat = now;
-          ctx.heartbeat(percent);
-        }
         if (now - lastWrite >= PROGRESS_WRITE_INTERVAL_MS && percent < 100) {
           lastWrite = now;
           writes = writes
@@ -248,7 +254,10 @@ export class OutputActivities implements OutputActivitiesApi {
     };
   }
 
-  /** Transcoder errors are already short; a missing binary is permanent. */
+  /**
+   * Transcoder errors are already short; a missing binary or a refused
+   * format is permanent.
+   */
   private async transcode(
     run: () => Promise<void>,
     failureMessage: string,
@@ -256,7 +265,10 @@ export class OutputActivities implements OutputActivitiesApi {
     try {
       await run();
     } catch (err) {
-      if (err instanceof MediaToolsMissingError) {
+      if (
+        err instanceof MediaToolsMissingError ||
+        err instanceof UnsupportedMediaError
+      ) {
         throw ApplicationFailure.create({
           message: err.message,
           type: err.name,
@@ -286,6 +298,11 @@ export class OutputActivities implements OutputActivitiesApi {
       throw new Error(STORE_FAILED_MESSAGE, { cause: err });
     }
   }
+}
+
+/** For a download or upload that heartbeats, and stops when cancelled. */
+function transferOptions(ctx: Context, beat: () => void): TransferOptions {
+  return { signal: ctx.cancellationSignal, onData: () => beat() };
 }
 
 function findRendition(name: string): HlsRendition {

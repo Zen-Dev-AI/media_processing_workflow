@@ -9,6 +9,14 @@ import { ConfigService } from '@nestjs/config';
 import { AUDIO_BITRATE, type HlsRendition } from '@repo/contracts/steps';
 import type { MediaMetadata } from '@repo/contracts/uploads';
 import type { EnvConfig } from '../config/env.schema.js';
+import {
+  ACCEPTED_FORMAT_ARGS,
+  isAcceptedFormat,
+} from '../probe/accepted-formats.js';
+import {
+  UNACCEPTED_FORMAT_MESSAGE,
+  UnsupportedMediaError,
+} from '../probe/media-probe.js';
 import { FfmpegProgressParser } from './ffmpeg-progress.js';
 import {
   type MediaTranscoder,
@@ -246,10 +254,12 @@ export class FfmpegMediaTranscoder
 }
 
 /**
- * Input options: quiet, overwrite, only the given protocols, and only the
- * demuxer ffprobe found. A crafted file (e.g. a playlist or concat list)
- * must not make ffmpeg open other files or URLs, so both the protocol and
- * the format are pinned. They apply to the input only.
+ * Input options: quiet, overwrite, only the given protocols, only accepted
+ * formats, and only the demuxer ffprobe found. A crafted file (e.g. a
+ * playlist or concat list) must not make ffmpeg open other files or URLs.
+ * They apply to the input only.
+ * @throws UnsupportedMediaError when the source was probed as a format that
+ * is not accepted, so ffmpeg never starts.
  */
 function inputArgs(
   source: string,
@@ -257,12 +267,16 @@ function inputArgs(
   protocols: string,
   seekSeconds?: number,
 ): string[] {
+  if (!isAcceptedFormat(metadata.container.formatName)) {
+    throw new UnsupportedMediaError(UNACCEPTED_FORMAT_MESSAGE);
+  }
   return [
     '-v',
     'error',
     '-y',
     '-protocol_whitelist',
     protocols,
+    ...ACCEPTED_FORMAT_ARGS,
     // ffprobe's format name is the demuxer's own name, e.g.
     // `mov,mp4,m4a,3gp,3g2,mj2`, which `-f` accepts as is.
     '-f',
