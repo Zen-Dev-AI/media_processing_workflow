@@ -144,8 +144,9 @@ A media pipeline runs complex parsers (ffmpeg, ffprobe) on files from users. His
 
 - **Storage enforces the upload policy:** only `audio/*` or `video/*`, at most the declared size, one fixed key, for 15 minutes ([Upload and ingestion](04-upload-and-ingestion.md#step-1-post-uploads-signs-a-narrow-permission)). The content type is only a claim, so probing decides what the file really is.
 - **No shell.** ffprobe runs with `execFile` and ffmpeg with `spawn`, both with an argument array and never through a shell, so a URL or filename can never be interpreted as a command.
-- **A protocol whitelist.** ffprobe and the thumbnail read a signed URL with `-protocol_whitelist http,https,tcp,tls`; transcodes read a local copy with `file` only. A crafted file (for example a playlist pointing at `file:///etc/passwd`) cannot make them open local files or other protocols.
-- **A pinned demuxer.** ffmpeg reads the source with `-f` set to the format ffprobe found, so a file that probed as MP4 is never parsed as a playlist or concat list that names other files (_harden-for-growth D3_).
+- **A format whitelist.** ffprobe and ffmpeg open only a fixed list of real audio and video containers (`-format_whitelist`, `apps/worker/src/probe/accepted-formats.ts`). HLS and DASH playlists and concat lists are not on it, because they name other files that ffmpeg would open. FFmpeg refuses them before reading what they name, so checking the format after the probe would be too late. The job fails at once as `UnsupportedMedia` (_harden-media-inputs-and-heartbeats D1, D2_).
+- **A protocol whitelist.** ffprobe and the thumbnail read a signed URL with `-protocol_whitelist http,https,tcp,tls`; transcodes read a local copy with `file` only. This is a second layer: alone, it would still let a playlist make ffprobe fetch URLs, or make a transcode read local media files.
+- **A pinned demuxer.** ffmpeg reads the source with `-f` set to the format ffprobe found, so a file is never parsed as a different format from the one probed (_harden-for-growth D3_).
 - **Short reads through signed URLs; transcodes download.** ffprobe reads headers with HTTP range requests and the thumbnail seeks once, both well within the URL's 5 minutes. Transcodes can run for an hour, longer than a URL signed with the worker's temporary credentials is sure to work, so they download the source into the attempt's temp folder first. Each attempt writes only into its own temp folder, deleted afterwards.
 - **Bounded resources.** Timeouts on every activity, a 60-second probe timeout with a 10 MiB output cap, and `TRANSCODE_CONCURRENCY` limits CPU per worker.
 - **Filenames never touch keys or paths.** They travel as URL-encoded object metadata, so path traversal through a filename is impossible.
@@ -155,16 +156,16 @@ In production, the next layer would be running the transcoder in a sandbox: a se
 
 ## Threat model summary
 
-| Threat                         | Mitigation                                                                            | Residual risk                                                                   |
-| ------------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| XSS steals credentials         | Access token in memory (15 min); refresh token `HttpOnly` and path-scoped             | An XSS can still act as the user while the page is open                         |
-| Stolen refresh token           | Rotation with reuse detection; 7-day absolute limit; hashed at rest                   | Usable until the real user next refreshes                                       |
-| CSRF                           | Origin and `Sec-Fetch-Site` checks on every write; `SameSite=Strict`                  | —                                                                               |
-| Password guessing              | 5 attempts per 15 min per email and IP; scrypt                                        | Counters are per instance                                                       |
-| Oversized or wrong-type upload | Enforced by the S3 POST policy                                                        | —                                                                               |
-| Malicious media file           | No shell, protocol whitelist, timeouts, temp-dir isolation, non-retryable failures    | ffmpeg itself runs unsandboxed on the worker                                    |
-| A leaked signed link           | One object, one hour, output prefix only                                              | Anyone with the link can view that output for up to an hour                     |
-| An app bug misusing AWS        | Per-app roles with exact actions and prefixes; no delete on media; no long-lived keys | —                                                                               |
-| Insider sees all jobs          | —                                                                                     | **No authorization yet**: every signed-in user sees every job (single-user app) |
+| Threat                         | Mitigation                                                                                     | Residual risk                                                                   |
+| ------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| XSS steals credentials         | Access token in memory (15 min); refresh token `HttpOnly` and path-scoped                      | An XSS can still act as the user while the page is open                         |
+| Stolen refresh token           | Rotation with reuse detection; 7-day absolute limit; hashed at rest                            | Usable until the real user next refreshes                                       |
+| CSRF                           | Origin and `Sec-Fetch-Site` checks on every write; `SameSite=Strict`                           | —                                                                               |
+| Password guessing              | 5 attempts per 15 min per email and IP; scrypt                                                 | Counters are per instance                                                       |
+| Oversized or wrong-type upload | Enforced by the S3 POST policy                                                                 | —                                                                               |
+| Malicious media file           | No shell, format and protocol whitelists, timeouts, temp-dir isolation, non-retryable failures | ffmpeg itself runs unsandboxed on the worker                                    |
+| A leaked signed link           | One object, one hour, output prefix only                                                       | Anyone with the link can view that output for up to an hour                     |
+| An app bug misusing AWS        | Per-app roles with exact actions and prefixes; no delete on media; no long-lived keys          | —                                                                               |
+| Insider sees all jobs          | —                                                                                              | **No authorization yet**: every signed-in user sees every job (single-user app) |
 
 The last row is the biggest gap and is deliberate: the project is single-user. Adding tenants means an `owner_id` (or `team_id`) on `jobs`, filtering every query by it, checking it in the review and playlist routes, and filtering SSE events per user. The events are invalidations, so the stream itself leaks only job IDs. Still, a per-user filter in `JobEventStreams` would be needed.

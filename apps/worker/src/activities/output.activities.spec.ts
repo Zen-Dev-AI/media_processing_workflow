@@ -5,8 +5,15 @@ import { createTestDb, type TestDb } from '@repo/db/testing';
 import { ApplicationFailure } from '@temporalio/common';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { vi } from 'vitest';
+import {
+  UNACCEPTED_FORMAT_MESSAGE,
+  UnsupportedMediaError,
+} from '../probe/media-probe.js';
 import { StepRecorder } from '../steps/step-recorder.js';
-import type { MediaStorage } from '../storage/media-storage.js';
+import type {
+  MediaStorage,
+  TransferOptions,
+} from '../storage/media-storage.js';
 import {
   type MediaTranscoder,
   MediaToolsMissingError,
@@ -53,6 +60,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -67,7 +75,7 @@ function fakeTranscoder() {
         _url: string,
         out: string,
         _m: MediaMetadata,
-        opts?: { onProgress?: (p: number) => void },
+        opts?: { onProgress?: (p: number | null) => void },
       ) => {
         opts?.onProgress?.(10);
         await writeFile(out, 'mp4');
@@ -80,7 +88,7 @@ function fakeTranscoder() {
         dir: string,
         _r: unknown,
         _m: MediaMetadata,
-        opts?: { onProgress?: (p: number) => void },
+        opts?: { onProgress?: (p: number | null) => void },
       ) => {
         await writeFile(join(dir, 'segment_00000.ts'), 'ts');
         await writeFile(join(dir, 'index.m3u8'), '#EXTM3U');
@@ -103,16 +111,30 @@ function fakeStorage() {
         await writeFile(path, 'source bytes');
       },
     ),
-    putOutputFile: vi.fn(async () => {}),
+    putOutputFile: vi.fn(
+      async (
+        _key: string,
+        _path: string,
+        _type: string,
+        _opts?: TransferOptions,
+      ) => {},
+    ),
     putOutputText: vi.fn(async () => {}),
     storeCaptions: vi.fn(async () => {}),
-    putHlsRendition: vi.fn(async (_job: string, _r: string, dir: string) => {
-      // The folder is still there while it is being stored.
-      expect((await readdir(dir)).sort()).toEqual([
-        'index.m3u8',
-        'segment_00000.ts',
-      ]);
-    }),
+    putHlsRendition: vi.fn(
+      async (
+        _job: string,
+        _r: string,
+        dir: string,
+        _opts?: TransferOptions,
+      ) => {
+        // The folder is still there while it is being stored.
+        expect((await readdir(dir)).sort()).toEqual([
+          'index.m3u8',
+          'segment_00000.ts',
+        ]);
+      },
+    ),
   } satisfies MediaStorage;
 }
 
@@ -153,6 +175,7 @@ describe('OutputActivities', () => {
       `jobs/${JOB_ID}/outputs/thumbnail.jpg`,
       expect.any(String),
       'image/jpeg',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(await step('thumbnail')).toMatchObject({ status: 'succeeded' });
     expect(await workDirs()).toEqual([]);
@@ -182,6 +205,7 @@ describe('OutputActivities', () => {
       `jobs/${JOB_ID}/outputs/preview.mp4`,
       expect.any(String),
       'video/mp4',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(heartbeats).toEqual([10, 100]);
     expect(await step('preview')).toMatchObject({
@@ -199,6 +223,7 @@ describe('OutputActivities', () => {
       `jobs/${JOB_ID}/outputs/preview.mp4`,
       expect.any(String),
       'audio/mp4',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
@@ -273,8 +298,89 @@ describe('OutputActivities', () => {
 
     await run(() => activities.createPreview(JOB_ID, VIDEO_1080));
 
-    // Two download heartbeats (0 s and 1 s), then the transcode's.
-    expect(heartbeats).toEqual([undefined, undefined, 10, 100]);
+    // Two while downloading (0 s and 1 s). The transcode's 10% follows within
+    // a second of the last one, so only its 100% is sent.
+    expect(heartbeats).toEqual([undefined, undefined, 100]);
+  });
+
+  /** A clock the test moves; heartbeats are limited by Date.now(). */
+  function clock() {
+    let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    return { advance: (ms: number) => (now += ms) };
+  }
+
+  it('heartbeats while transcoding a file with no known duration', async () => {
+    const { activities, run, transcoder, heartbeats } = setup();
+    const { advance } = clock();
+    transcoder.preview.mockImplementation(async (_u, out, _m, opts) => {
+      for (let i = 0; i < 3; i++) {
+        opts?.onProgress?.(null);
+        advance(30_000);
+      }
+      await writeFile(out, 'mp4');
+    });
+
+    await run(() =>
+      activities.createPreview(JOB_ID, {
+        ...VIDEO_1080,
+        container: { ...VIDEO_1080.container, durationSeconds: null },
+      }),
+    );
+
+    expect(heartbeats).toHaveLength(3);
+  });
+
+  it.each([
+    [
+      'createPreview',
+      (a: OutputActivities) => a.createPreview(JOB_ID, VIDEO_1080),
+      'putOutputFile',
+    ],
+    [
+      'createHlsRendition',
+      (a: OutputActivities) => a.createHlsRendition(JOB_ID, '360p', VIDEO_1080),
+      'putHlsRendition',
+    ],
+  ] as const)(
+    '%s heartbeats while a slow upload sends bytes, at most once a second',
+    async (_name, call, method) => {
+      const { activities, run, storage, heartbeats } = setup();
+      const { advance } = clock();
+      let before = 0;
+      storage[method].mockImplementation(
+        async (_a: string, _b: string, _c: string, opts?: TransferOptions) => {
+          advance(5_000);
+          before = heartbeats.length;
+          for (const wait of [0, 400, 600, 30_000]) {
+            advance(wait);
+            opts?.onData?.(65_536);
+          }
+        },
+      );
+
+      await run(() => call(activities));
+
+      // At 0 s, 1 s and 31 s, still carrying the transcode's 100%.
+      expect(heartbeats.slice(before)).toEqual([100, 100, 100]);
+    },
+  );
+
+  it('fails a source in a refused format for good', async () => {
+    const { activities, run, transcoder } = setup();
+    transcoder.preview.mockRejectedValue(
+      new UnsupportedMediaError(UNACCEPTED_FORMAT_MESSAGE),
+    );
+
+    const err = await run(() =>
+      activities.createPreview(JOB_ID, VIDEO_1080),
+    ).catch((e: unknown) => e);
+
+    expect(err).toMatchObject({
+      type: 'UnsupportedMedia',
+      message: UNACCEPTED_FORMAT_MESSAGE,
+      nonRetryable: true,
+    });
   });
 
   it('fails the attempt with the short transcode message when the download fails', async () => {
@@ -311,6 +417,7 @@ describe('OutputActivities', () => {
       JOB_ID,
       '720p',
       expect.stringMatching(/hls_720p-1[\\/]hls$/),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(await step('hls_720p')).toMatchObject({
       status: 'succeeded',

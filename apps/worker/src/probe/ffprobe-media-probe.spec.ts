@@ -1,11 +1,18 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import type { ConfigService } from '@nestjs/config';
 import { vi } from 'vitest';
 import type { EnvConfig } from '../config/env.schema.js';
+import { concatList, dashManifest, hlsPlaylist } from '../testing/playlists.js';
 import { FIXTURES, serveFixtures } from '../testing/serve-fixtures.js';
 import { FfprobeMediaProbe } from './ffprobe-media-probe.js';
 import {
+  UNACCEPTED_FORMAT_MESSAGE,
   UNSUPPORTED_MEDIA_MESSAGE,
   UnsupportedMediaError,
 } from './media-probe.js';
@@ -89,6 +96,91 @@ describe('FfprobeMediaProbe (real ffprobe)', () => {
     expect(err).not.toBeInstanceOf(UnsupportedMediaError);
     expect(err.message).toContain('ffprobe failed');
   });
+});
+
+describe('FfprobeMediaProbe accepted formats (real ffprobe)', () => {
+  const FFMPEG_PATH = process.env.FFMPEG_PATH ?? 'ffmpeg';
+  const files = new Map<string, Buffer>();
+  const requested: string[] = [];
+  const probe = createProbe();
+  let server: Server;
+  let baseUrl: string;
+
+  const VIDEO = ['-f', 'lavfi', '-i', 'testsrc=duration=1:size=160x120:rate=5'];
+  const AUDIO = ['-f', 'lavfi', '-i', 'sine=duration=1'];
+  const H264 = ['-c:v', 'libx264', '-c:a', 'aac'];
+  const MEDIA: [name: string, args: string[]][] = [
+    ['clip.mov', [...VIDEO, ...AUDIO, ...H264]],
+    ['clip.mkv', [...VIDEO, ...AUDIO, ...H264]],
+    ['clip.webm', [...VIDEO, ...AUDIO, '-c:v', 'libvpx', '-c:a', 'libopus']],
+    ['tone.mp3', AUDIO],
+    ['tone.wav', AUDIO],
+    ['tone.flac', AUDIO],
+    ['tone.ogg', [...AUDIO, '-c:a', 'libvorbis']],
+  ];
+
+  beforeAll(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'probe-spec-'));
+    try {
+      await Promise.all(
+        MEDIA.map(async ([name, args]) => {
+          const file = join(dir, name);
+          await promisify(execFile)(FFMPEG_PATH, [
+            '-v',
+            'error',
+            ...args,
+            file,
+          ]);
+          files.set(name, await readFile(file));
+        }),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    server = await serveFixtures({
+      files,
+      contentTypes: new Map([
+        ['hls', 'audio/mpegurl'],
+        ['dash', 'application/dash+xml'],
+      ]),
+      onRequest: (name) => requested.push(name),
+    });
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    files.set('hls', Buffer.from(hlsPlaylist(`${baseUrl}/clip.mp4`)));
+    files.set('dash', Buffer.from(dashManifest(`${baseUrl}/clip.mp4`)));
+    files.set('concat', Buffer.from(concatList('clip.mp4')));
+  }, 60_000);
+
+  afterAll(() => {
+    server?.close();
+  });
+
+  beforeEach(() => {
+    requested.length = 0;
+  });
+
+  it.each(['hls', 'dash', 'concat'])(
+    'refuses a %s file for good, and never requests what it names',
+    async (name) => {
+      const err = await probe
+        .probe(`${baseUrl}/${name}?X-Amz-Signature=s`)
+        .catch((e: unknown) => e);
+
+      expect([...new Set(requested)]).toEqual([name]);
+      expect(err).toBeInstanceOf(UnsupportedMediaError);
+      expect(err).toMatchObject({ message: UNACCEPTED_FORMAT_MESSAGE });
+    },
+  );
+
+  it.each(['clip.mp4', 'tone.m4a', ...MEDIA.map(([name]) => name)])(
+    'still reads %s',
+    async (name) => {
+      const metadata = await probe.probe(`${baseUrl}/${name}`);
+
+      expect(metadata.audio).not.toBeNull();
+      expect(metadata.video === null).toBe(name.startsWith('tone'));
+    },
+  );
 });
 
 describe('FfprobeMediaProbe startup check', () => {

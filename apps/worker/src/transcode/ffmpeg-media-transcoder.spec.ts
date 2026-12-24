@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import {
   copyFile,
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
@@ -17,6 +18,8 @@ import type { ConfigService } from '@nestjs/config';
 import { HLS_RENDITIONS } from '@repo/contracts/steps';
 import type { MediaMetadata } from '@repo/contracts/uploads';
 import type { EnvConfig } from '../config/env.schema.js';
+import { UnsupportedMediaError } from '../probe/media-probe.js';
+import { hlsPlaylist } from '../testing/playlists.js';
 import { FIXTURES, serveFixtures } from '../testing/serve-fixtures.js';
 import { FfmpegMediaTranscoder } from './ffmpeg-media-transcoder.js';
 import {
@@ -136,7 +139,7 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
 
   it('makes an H.264/AAC 320x240 MP4 preview of clip.mp4, reporting progress to 100', async () => {
     const out = join(dir, 'preview.mp4');
-    const progress: number[] = [];
+    const progress: (number | null)[] = [];
 
     await transcoder.preview(fixture('clip.mp4'), out, CLIP, {
       onProgress: (p) => progress.push(p),
@@ -170,7 +173,7 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
   });
 
   it('makes a 360p HLS rendition of clip.mp4 that stays 240 high', async () => {
-    const progress: number[] = [];
+    const progress: (number | null)[] = [];
 
     await transcoder.hlsRendition(
       fixture('clip.mp4'),
@@ -245,6 +248,66 @@ describe('FfmpegMediaTranscoder (real ffmpeg)', () => {
       transcoder.preview(playlist, join(dir, 'p.mp4'), CLIP),
     ).rejects.toThrow(TRANSCODE_FAILED_MESSAGE);
   });
+
+  it('refuses a source whose format is not accepted, without reading it', async () => {
+    // As a worker without the format list would have probed it.
+    const probedAsHls: MediaMetadata = {
+      ...CLIP,
+      container: { ...CLIP.container, formatName: 'hls' },
+    };
+    const playlist = join(dir, 'source');
+    await writeFile(playlist, hlsPlaylist(fixture('clip.mp4')));
+    const out = join(dir, 'out');
+    await mkdir(out);
+
+    for (const run of [
+      () => transcoder.preview(playlist, join(out, 'p.mp4'), probedAsHls),
+      () => transcoder.hlsRendition(playlist, out, rendition360, probedAsHls),
+      () =>
+        transcoder.thumbnail(
+          `${baseUrl}/clip.mp4`,
+          join(out, 't.jpg'),
+          probedAsHls,
+        ),
+    ]) {
+      await expect(run()).rejects.toBeInstanceOf(UnsupportedMediaError);
+    }
+    expect(await readdir(out)).toEqual([]);
+  });
+
+  it('reports progress on a source with no known duration', async () => {
+    // Written as a live stream, as browsers record: the file has no duration.
+    // Four minutes, made by repeating a short clip, so that the transcode
+    // runs well past FFmpeg's first progress blocks (every 0.5 s).
+    const clip = join(dir, 'clip.webm');
+    const source = join(dir, 'recording.webm');
+    const make =
+      '-v error -f lavfi -i testsrc=duration=10:size=640x480:rate=25';
+    const encode = '-c:v libvpx -deadline realtime -cpu-used 8';
+    await execFileAsync(FFMPEG_PATH, [...`${make} ${encode}`.split(' '), clip]);
+    const repeat = ['-v', 'error', '-stream_loop', '23', '-i', clip];
+    const asLive = ['-c', 'copy', '-f', 'webm', '-live', '1', source];
+    await execFileAsync(FFMPEG_PATH, [...repeat, ...asLive]);
+    const progress: (number | null)[] = [];
+
+    await transcoder.preview(
+      source,
+      join(dir, 'p.mp4'),
+      {
+        container: {
+          formatName: 'matroska,webm',
+          durationSeconds: null,
+          bitRate: null,
+        },
+        video: { codec: 'vp8', width: 640, height: 480, frameRate: 25 },
+        audio: null,
+      },
+      { onProgress: (p) => progress.push(p) },
+    );
+
+    expect(progress.slice(0, -1)).toContain(null);
+    expect(progress.at(-1)).toBe(100);
+  }, 60_000);
 
   it('reports a missing binary as MediaToolsMissing', async () => {
     const missing = createTranscoder('ffmpeg-that-does-not-exist');

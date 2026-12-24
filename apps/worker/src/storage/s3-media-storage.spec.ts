@@ -1,4 +1,12 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  createServer,
+  type IncomingMessage,
+  type RequestListener,
+  type Server,
+} from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -325,5 +333,183 @@ describe('S3MediaStorage outputs', () => {
       'HLS rendition 360p is incomplete',
     );
     expect(sent).toEqual([]);
+  });
+});
+
+// A real client and a local server, because what is tested is how bytes
+// leave the process.
+describe('S3MediaStorage uploads over HTTP', () => {
+  const KEY = `jobs/${JOB_ID}/outputs/preview.mp4`;
+  const MIB = 1024 * 1024;
+  let dir: string;
+  let server: Server | undefined;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 's3-media-storage-spec-'));
+  });
+
+  afterEach(async () => {
+    server?.closeAllConnections();
+    server?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function setup(bytes: number, onPut: RequestListener) {
+    server = createServer((req, res) => {
+      if (req.method === 'PUT') {
+        onPut(req, res);
+        return;
+      }
+      // Starting, finishing or aborting a multipart upload.
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/xml' });
+      res.end('<Result><UploadId>upload-1</UploadId></Result>');
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    const s3 = new S3Client({
+      region: 'us-east-1',
+      endpoint: `http://127.0.0.1:${port}`,
+      forcePathStyle: true,
+      credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
+      maxAttempts: 3,
+    });
+    const path = join(dir, 'preview.mp4');
+    const content = randomBytes(bytes);
+    await writeFile(path, content);
+    return { storage: new S3MediaStorage(s3, config), path, content };
+  }
+
+  async function readBody(req: IncomingMessage): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks);
+  }
+
+  /**
+   * The client must have dropped every connection. No response was sent, so
+   * a request that was not cancelled would keep its connection open.
+   */
+  async function expectCutOff(requests: IncomingMessage[]): Promise<void> {
+    await Promise.all(
+      requests.map(async (req) => {
+        const closed = new Promise((r) => req.socket.once('close', r));
+        // A paused socket doesn't notice that the other side has gone.
+        req.resume();
+        await closed;
+      }),
+    );
+  }
+
+  it.each([
+    ['one request', 2 * MIB],
+    ['several parts', 12 * MIB],
+  ])('reports bytes as they are sent, in %s', async (_how, size) => {
+    const parts = new Map<number, Buffer>();
+    const { storage, path, content } = await setup(size, (req, res) => {
+      const url = new URL(req.url!, 'http://x');
+      void readBody(req).then((body) => {
+        parts.set(Number(url.searchParams.get('partNumber')), body);
+        res.writeHead(200, { ETag: '"etag"' }).end();
+      });
+    });
+    const sent: number[] = [];
+
+    await storage.putOutputFile(KEY, path, 'video/mp4', {
+      onData: (bytes) => sent.push(bytes),
+    });
+
+    expect(sent.length).toBeGreaterThan(10);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(size);
+    const stored = Buffer.concat(
+      [...parts].sort(([a], [b]) => a - b).map(([, body]) => body),
+    );
+    expect(stored.equals(content)).toBe(true);
+  });
+
+  it('still retries a failed request, sending everything again', async () => {
+    let requests = 0;
+    let stored: Buffer | undefined;
+    const { storage, path, content } = await setup(MIB, (req, res) => {
+      void readBody(req).then((body) => {
+        if (++requests === 1) {
+          res.writeHead(503).end();
+          return;
+        }
+        stored = body;
+        res.writeHead(200, { ETag: '"etag"' }).end();
+      });
+    });
+
+    await storage.putOutputFile(KEY, path, 'video/mp4', { onData: () => {} });
+
+    expect(requests).toBe(2);
+    expect(stored?.equals(content)).toBe(true);
+  });
+
+  it('reports nothing more once storage stops reading, and stops when cancelled', async () => {
+    const stuck: IncomingMessage[] = [];
+    const { storage, path } = await setup(40 * MIB, (req) => {
+      req.pause();
+      req.on('error', () => {});
+      stuck.push(req);
+    });
+    const controller = new AbortController();
+    let sent = 0;
+    const upload = storage
+      .putOutputFile(KEY, path, 'video/mp4', {
+        onData: (bytes) => (sent += bytes),
+        signal: controller.signal,
+      })
+      .catch((e: unknown) => e);
+
+    await vi.waitFor(() => expect(stuck).toHaveLength(4), 5_000);
+    await new Promise((r) => setTimeout(r, 500));
+    const atStall = sent;
+    await new Promise((r) => setTimeout(r, 500));
+    expect(sent).toBe(atStall);
+    expect(sent).toBeLessThan(20 * MIB);
+
+    controller.abort();
+
+    expect(await upload).toMatchObject({ name: 'AbortError' });
+    await expectCutOff(stuck);
+  }, 20_000);
+
+  it('stops every segment of a rendition when cancelled', async () => {
+    const stuck: IncomingMessage[] = [];
+    const { storage } = await setup(1, (req) => {
+      req.pause();
+      req.on('error', () => {});
+      stuck.push(req);
+    });
+    const hls = join(dir, 'hls');
+    await mkdir(hls);
+    await writeFile(join(hls, 'index.m3u8'), '#EXTM3U');
+    for (let i = 0; i < 4; i++) {
+      await writeFile(join(hls, `segment_0000${i}.ts`), randomBytes(4 * MIB));
+    }
+    const controller = new AbortController();
+    const upload = storage
+      .putHlsRendition(JOB_ID, '360p', hls, { signal: controller.signal })
+      .catch((e: unknown) => e);
+    await vi.waitFor(() => expect(stuck).toHaveLength(4), 5_000);
+
+    controller.abort();
+
+    expect(await upload).toMatchObject({ name: 'AbortError' });
+    await expectCutOff(stuck);
+  }, 20_000);
+
+  it('sends nothing when already cancelled', async () => {
+    let requests = 0;
+    const { storage, path } = await setup(MIB, () => requests++);
+
+    await expect(
+      storage.putOutputFile(KEY, path, 'video/mp4', {
+        signal: AbortSignal.abort(),
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(requests).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -11,7 +11,6 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -26,12 +25,13 @@ import { S3_CLIENT } from '../aws/s3.module.js';
 import type { EnvConfig } from '../config/env.schema.js';
 import {
   CAPTIONS_CONTENT_TYPE,
-  type DownloadOptions,
   HLS_PLAYLIST_CONTENT_TYPE,
   HLS_SEGMENT_CONTENT_TYPE,
   type MediaStorage,
   SourceMissingError,
+  type TransferOptions,
 } from './media-storage.js';
+import { uploadFile } from './tracked-upload.js';
 
 /**
  * How long a signed read URL stays valid. Probe and thumbnail activities
@@ -107,7 +107,7 @@ export class S3MediaStorage implements MediaStorage {
   async downloadSource(
     jobId: string,
     path: string,
-    options: DownloadOptions = {},
+    options: TransferOptions = {},
   ): Promise<void> {
     const { Body } = await this.s3.send(
       new GetObjectCommand({ Bucket: this.mediaBucket, Key: sourceKey(jobId) }),
@@ -127,18 +127,15 @@ export class S3MediaStorage implements MediaStorage {
     key: string,
     path: string,
     contentType: string,
+    options: TransferOptions = {},
   ): Promise<void> {
     assertOutputKey(key);
-    // Upload switches to a multipart upload for files over one part (5 MiB).
-    await new Upload({
-      client: this.s3,
-      params: {
-        Bucket: this.mediaBucket,
-        Key: key,
-        Body: createReadStream(path),
-        ContentType: contentType,
-      },
-    }).done();
+    await uploadFile(
+      this.s3,
+      path,
+      { Bucket: this.mediaBucket, Key: key, ContentType: contentType },
+      options,
+    );
   }
 
   async putOutputText(
@@ -161,6 +158,7 @@ export class S3MediaStorage implements MediaStorage {
     jobId: string,
     rendition: string,
     dir: string,
+    options: TransferOptions = {},
   ): Promise<void> {
     const files = await readdir(dir);
     const segments = files.filter((name) => SEGMENT_FILE.test(name)).sort();
@@ -177,6 +175,7 @@ export class S3MediaStorage implements MediaStorage {
               `${prefix}${name}`,
               join(dir, name),
               HLS_SEGMENT_CONTENT_TYPE,
+              options,
             ),
           ),
       );
@@ -185,6 +184,7 @@ export class S3MediaStorage implements MediaStorage {
       hlsRenditionPlaylistKey(jobId, rendition),
       join(dir, 'index.m3u8'),
       HLS_PLAYLIST_CONTENT_TYPE,
+      options,
     );
   }
 

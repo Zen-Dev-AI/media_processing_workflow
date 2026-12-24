@@ -7,8 +7,12 @@ import type { MediaMetadata } from '@repo/contracts/uploads';
 export const MEDIA_TRANSCODER = Symbol('MEDIA_TRANSCODER');
 
 export interface TranscodeOptions {
-  /** Called with the percentage done, 0-100, as the transcode advances. */
-  onProgress?: (percent: number) => void;
+  /**
+   * Called each time the transcode has advanced, with the percentage done,
+   * 0-100, or null when it can't be worked out (no known duration). Not
+   * called while it is stuck.
+   */
+  onProgress?: (percent: number | null) => void;
   /** Stops the transcode, e.g. when Temporal cancels the activity. */
   signal?: AbortSignal;
 }

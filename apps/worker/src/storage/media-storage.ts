@@ -23,13 +23,19 @@ export interface MediaStorage {
   downloadSource(
     jobId: string,
     path: string,
-    options?: DownloadOptions,
+    options?: TransferOptions,
   ): Promise<void>;
   /**
    * Stores a local file as a job output (multipart for large files).
-   * `key` must be under `jobs/<id>/outputs/`.
+   * `key` must be under `jobs/<id>/outputs/`. `onData` is called as bytes
+   * are sent, so the caller can heartbeat.
    */
-  putOutputFile(key: string, path: string, contentType: string): Promise<void>;
+  putOutputFile(
+    key: string,
+    path: string,
+    contentType: string,
+    options?: TransferOptions,
+  ): Promise<void>;
   /** Stores text as a job output, e.g. the HLS master playlist. */
   putOutputText(key: string, body: string, contentType: string): Promise<void>;
   /**
@@ -37,7 +43,12 @@ export interface MediaStorage {
    * first, then `index.m3u8`, so a stored playlist never names a missing
    * segment.
    */
-  putHlsRendition(jobId: string, rendition: string, dir: string): Promise<void>;
+  putHlsRendition(
+    jobId: string,
+    rendition: string,
+    dir: string,
+    options?: TransferOptions,
+  ): Promise<void>;
   /**
    * Copies the WebVTT file an analysis service wrote to the job's captions
    * output. `fromKey` must be under `jobs/<id>/analysis/`. Safe to repeat.
@@ -45,10 +56,10 @@ export interface MediaStorage {
   storeCaptions(jobId: string, fromKey: string): Promise<void>;
 }
 
-export interface DownloadOptions {
-  /** Stops the download, e.g. when Temporal cancels the activity. */
+export interface TransferOptions {
+  /** Stops the transfer, e.g. when Temporal cancels the activity. */
   signal?: AbortSignal;
-  /** Called with each chunk's size as it arrives. */
+  /** Called with each chunk's size as it is received or sent. */
   onData?: (bytes: number) => void;
 }
 
