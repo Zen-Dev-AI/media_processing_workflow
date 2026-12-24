@@ -12,6 +12,7 @@
     "lint": "turbo run lint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
+    "docs:check": "node --test scripts/check-docs.test.mjs && node scripts/check-docs.mjs",
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "clean": "turbo run clean",

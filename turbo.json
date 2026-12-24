@@ -47,6 +47,7 @@
         "!infra/cdk-outputs.json"
       ]
     },
+    "//#docs:check": {},
     "test": {
       "dependsOn": ["^build"]
     },

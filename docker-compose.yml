@@ -79,7 +79,7 @@ services:
   # and the `dev` AWS stage. Settings come from the apps' own .env files; only
   # the addresses that differ inside the compose network are overridden.
   # See openspec/changes/containerize-apps/design.md (D6-D8) and
-  # dev/running-locally.md. Stop `pnpm dev`'s API first: both use port 3001.
+  # docs/running-locally.md. Stop `pnpm dev`'s API first: both use port 3001.
 
   # Applies pending migrations once, then exits; the API waits for it (D6).
   migrate:

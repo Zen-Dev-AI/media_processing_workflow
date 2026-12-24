@@ -19,7 +19,7 @@ For any failure, ask five questions:
 | **Postgres**                 | Query errors; `/health/ready` fails; requests get `503`    | Uploads to S3; events queue in SQS; running steps finish         | Status activities, step successes included, retry forever (max 30 s apart). The next step waits for them. Event handling fails, so SQS redelivers, then the DLQ after 10. | Automatic for status. DLQ events need a redrive ([Ingestion](04-upload-and-ingestion.md#dead-letters-set-aside-not-lost)). |
 | **Temporal**                 | Start or Update call fails within its deadline             | API reads; uploads; SSE                                          | Starts retry through SQS (5 deliveries, ~2.5 min). Workers reconnect.                                                                                                     | Jobs not started in time end `failed` ("Could not start processing"). Reviews get `503`.                                   |
 | **Worker (all)**             | Nothing fails: tasks wait in queues                        | Everything except processing                                     | Workflow and activity tasks wait for a poller. An in-flight transcode is retried after the 60 s heartbeat timeout.                                                        | Automatic when a worker starts. Steps show attempt 2.                                                                      |
-| **API (all)**                | `/health/ready` fails (load balancer checks once deployed) | Uploads already signed still land in S3; workers keep processing | Events wait in SQS (visibility, then redelivery)                                                                                                                          | Automatic when the API is back. Browsers fall back to polling and reconnect.                                               |
+| **API (all)**                | `/health` fails, which the load balancer checks on staging | Uploads already signed still land in S3; workers keep processing | Events wait in SQS (visibility, then redelivery)                                                                                                                          | Automatic when the API is back. Browsers fall back to polling and reconnect.                                               |
 | **S3**                       | SDK errors                                                 | Reads of jobs; review of finished jobs                           | promote, probe and transcode attempts retry with backoff                                                                                                                  | Steps fail after their attempts; the job fails with the step's message.                                                    |
 | **SQS**                      | Long poll errors                                           | Everything already in flight                                     | The consumer's poll loop retries                                                                                                                                          | S3 cannot deliver events while SQS is down. That is an AWS-level outage.                                                   |
 | **Transcribe or its events** | Start fails, or no event within 10 minutes                 | Every other step; review                                         | Start retries 3 times. A lost event is found by the 10-minute check.                                                                                                      | `captions` fails (after an hour at most) and the job still goes to review.                                                 |
@@ -112,3 +112,28 @@ Most failures above are covered by unit tests (guarded writes on PGlite, workflo
 | Listener disconnect                             | Kill the `LISTEN` backend with `pg_terminate_backend` | Clients receive `resync` and show current data                   |
 
 This is chaos engineering at a small scale. The value is not only finding bugs: each test turns a paragraph in these docs into something that is checked on every run.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Postgres is down for ten minutes in the middle of a transcode. What happens to the job?</strong></summary>
+
+The transcode finishes and uploads its file. Recording the success then retries, up to 30 seconds apart, until Postgres is back. Nothing runs twice, and the page catches up. It may show an old status meanwhile.
+
+</details>
+
+<details>
+<summary><strong>How would you notice a stuck ffmpeg, as opposed to a dead worker?</strong></summary>
+
+Heartbeat only when bytes or frames move. A timer would keep beating while ffmpeg hangs, and the hang would last until the hour-long timeout.
+
+</details>
+
+<details>
+<summary><strong>Which failure here needs a person?</strong></summary>
+
+Events in the dead-letter queue: someone has to redrive them. There is no alarm yet, so someone also has to look. Everything else recovers by itself or ends in a readable failure.
+
+</details>

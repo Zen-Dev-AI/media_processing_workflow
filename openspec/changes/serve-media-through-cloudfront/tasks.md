@@ -36,9 +36,9 @@ Apply only after `add-staging-stage` is archived. The order follows the vertical
 ## 6. Docs and verification
 
 - [ ] 6.1 Docs:
-  - `dev/architecture.md` (the staging delivery path next to the signed-link path);
-  - `dev/running-locally.md` (staging: outputs from the CDN; troubleshooting a `403` from expired cookies);
-  - `system-design/` (the delivery section and the scaling note on the CDN).
+  - `docs/architecture.md` (the staging delivery path next to the signed-link path);
+  - `docs/running-locally.md` (staging: outputs from the CDN; troubleshooting a `403` from expired cookies);
+  - `concepts/` (the delivery section and the scaling note on the CDN).
 - [ ] 6.2 `pnpm turbo build`, `typecheck`, `lint`, `format:check`, `test`; run e2e on the `e2e` stage (signed-link mode, unchanged).
 - [ ] 6.3 Deploy staging and check:
   - a job's thumbnail, preview and HLS stream load from the staging address, with no `Authorization` header on CDN requests;

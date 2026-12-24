@@ -1,6 +1,6 @@
 # media_processing_workflow
 
-A media processing workflow platform: kick off processing jobs, orchestrate them with **Temporal**, and follow their progress and errors in a web UI. It runs fully local, with external services (storage, transcoding) behind interfaces that can be switched to real AWS services.
+A media processing workflow platform: kick off processing jobs, orchestrate them with **Temporal**, and follow their progress and errors in a web UI. The apps, Postgres and Temporal run on your machine. S3 and SQS come from a small AWS stage of your own, and a `staging` stage can run everything in AWS.
 
 Built on a TypeScript monorepo using **Turborepo**, **pnpm workspaces**, **NestJS 12**, **Drizzle ORM (PostgreSQL)**, **TanStack Start**, **Tailwind CSS v4**, **Zod v4**, **Oxlint**, **Vitest**, and **Playwright**.
 
@@ -8,22 +8,48 @@ Changes are planned and recorded with [OpenSpec](https://github.com/Fission-AI/O
 
 ## Quick Start
 
-```bash
-pnpm install
-docker compose up -d
-pnpm db:migrate
-pnpm dev
-```
+You need Node 22, pnpm 10, Docker, FFmpeg, the AWS CLI and an AWS account you can sign in to with SSO. [Running locally](./docs/running-locally.md) covers each one, and the one-time AWS bootstrap.
 
-- Web app: `http://localhost:3000`
-- API server: `http://localhost:3001`
+1. Clone and install, then copy the six `.env` templates ([the commands](./docs/running-locally.md#1-environment-files)):
+
+   ```bash
+   git clone https://github.com/Zen-Dev-AI/media_processing_workflow.git
+   cd media_processing_workflow
+   pnpm install
+   ```
+
+2. Generate a `JWT_SECRET` and paste it into `apps/api/.env`:
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+3. Sign in to AWS and deploy the `dev` stage. This also fills in the AWS settings in both apps' `.env` files:
+
+   ```bash
+   aws sso login
+   pnpm infra:deploy dev
+   ```
+
+4. Start Postgres and Temporal, migrate, and run the apps:
+
+   ```bash
+   docker compose up -d --wait
+   pnpm db:migrate
+   pnpm dev
+   ```
+
+| Service     | Address                 |
+| ----------- | ----------------------- |
+| Web app     | `http://localhost:3000` |
+| API         | `http://localhost:3001` |
+| Temporal UI | `http://localhost:8233` |
+
+When you're done with it, `pnpm infra:destroy dev` removes the AWS stage.
 
 ## Documentation
 
-- [`system-design/`](./system-design/README.md): how and why the system works, written to teach system design. It covers the business domain, architecture, data model, ingestion, workflow orchestration, consistency, live updates, media delivery, security, failure modes, scaling, and interview practice questions.
-- [`dev/`](./dev/README.md): working on the code.
-  - [Getting Started](./dev/getting-started.md)
-  - [Running Locally](./dev/running-locally.md)
-  - [Architecture](./dev/architecture.md)
-  - [Adding a Feature](./dev/adding-a-feature.md)
-  - [Testing](./dev/testing.md)
+- [`concepts/`](./concepts/README.md): **start here to learn how it works.** The ideas behind the system, one upload traced through every file, and exercises.
+- [`docs/`](./docs/README.md): running, testing and extending the project.
+- A `README.md` in each main feature folder: how that code works, with something to try. [The list](./docs/architecture.md#where-each-feature-is-explained).
+- [`openspec/`](./openspec): the current specs and the history of changes.

@@ -4,6 +4,16 @@
   "trailingComma": "all",
   "printWidth": 80,
   "sortPackageJson": false,
+  "overrides": [
+    {
+      "files": [
+        "apps/**/README.md",
+        "packages/**/README.md",
+        "infra/README.md"
+      ],
+      "options": { "embeddedLanguageFormatting": "off" }
+    }
+  ],
   "ignorePatterns": [
     "**/dist/**",
     "**/dist-dev/**",

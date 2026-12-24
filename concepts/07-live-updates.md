@@ -40,24 +40,9 @@ One wrinkle: the browser's built-in `EventSource` cannot send an `Authorization`
 
 ## Catching every write: database triggers
 
-Who writes jobs and steps? The API (job creation), the worker's activities (status, progress, metadata, reviews) and the reconciler. That is many write sites in two apps. Publishing an event from each one would be easy to forget at one of them. So the database announces changes itself (`packages/db/drizzle/0006_notify_job_changed_parts.sql`):
+Who writes jobs and steps? The API (job creation), the worker's activities (status, progress, metadata, reviews) and the reconciler. That is many write sites in two apps. Publishing an event from each one would be easy to forget at one of them. So the database announces changes itself: a trigger on `jobs` and one on `job_steps` run after every insert and update, and send `job:<id>` or `steps:<job id>` on the `job_changed` channel ([`packages/db`](../packages/db/README.md)).
 
-```sql
-CREATE OR REPLACE FUNCTION notify_job_changed() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_TABLE_NAME = 'job_steps' THEN
-    PERFORM pg_notify('job_changed', 'steps:' || NEW.job_id::text);
-  ELSE
-    PERFORM pg_notify('job_changed', 'job:' || NEW.id::text);
-  END IF;
-  RETURN NULL;
-END;
-$$;
--- AFTER INSERT OR UPDATE ... FOR EACH ROW triggers on jobs and job_steps (migration 0005)
-```
-
-One exception since migration 0007: an update of `jobs` that changes only `reconciled_at` (the reconciler's check time) sends nothing, because no page shows it (_harden-for-growth D1_).
+One exception: an update of `jobs` that changes only `reconciled_at` (the reconciler's check time) sends nothing, because no page shows it (_harden-for-growth D1_).
 
 Properties of `NOTIFY` that make this fit well:
 
@@ -71,7 +56,7 @@ And its limits, which the rest of the design has to handle:
 - **Not durable.** A listener that is disconnected misses notifications. That is covered by `resync`, below.
 - **Payloads up to 8000 bytes.** The payload is a prefix and an ID, far below that.
 - **A trigger is in the write path.** A broken trigger would fail writes. The function is tiny and tested against PGlite.
-- **Hidden behavior.** Triggers are easy to overlook, so they are documented in the migration, in `dev/architecture.md` and here.
+- **Hidden behavior.** Triggers are easy to overlook, so they are documented in the migration, in the `packages/db` README and here.
 
 Rejected alternatives (_live-updates D2_): explicit `NOTIFY` calls after each write (forgettable); the worker publishing to Redis, SNS or EventBridge (new infrastructure for a single-database system, and the API's own writes would need it too); the API polling `updated_at` (that moves the polling, it does not remove it).
 
@@ -85,17 +70,7 @@ An event carries only `{ jobId, parts }`. The page then refetches through the no
 
 The cost is an extra GET per change per open page. Batching keeps that small, and if load tests show it matters, pushing payloads is an optimization for later (_live-updates D8_).
 
-`parts` lets each page decide what it needs. The jobs list shows no step fields, so it ignores `steps`-only changes. A job page refetches its job for either part:
-
-```ts
-// apps/web/src/pages/_signed-in/jobs/lib/job-invalidator.ts (flush)
-const keys = resync
-  ? [jobKeys.all]
-  : [
-      ...(listChanged ? [jobKeys.list()] : []), // only if some event had "job"
-      ...[...changed].map((id) => jobKeys.detail(id)), // every named job
-    ];
-```
+`parts` lets each page decide what it needs. The jobs list shows no step fields, so it ignores `steps`-only changes. A job page refetches its job for either part.
 
 TanStack Query refetches only _mounted_ queries, so a job page automatically ignores other jobs' events.
 
@@ -110,32 +85,7 @@ This works because the fan-out is cheap: one small notification reaches N instan
 
 ## Batching: once per instance, before fan-out
 
-During transcoding, four steps each record progress every 2 seconds, so notifications arrive in bursts. Version 2 wrote every notification to every stream. Version 3 batches once per instance (`apps/api/src/job-events/job-event-streams.ts`):
-
-```ts
-export function batchJobEvents(windowMs = JOB_EVENTS_BATCH_MS /* 250 */) {
-  return (source) =>
-    new Observable<string>((subscriber) => {
-      let pending = new Map<string, Set<JobChangePart>>();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // ...
-      next: (event) => {
-        if (event.type === RESYNC_EVENT) {
-          drop();                        // clients refetch everything anyway
-          subscriber.next(RESYNC_CHUNK); // goes out at once
-          return;
-        }
-        const parts = pending.get(event.jobId) ?? new Set<JobChangePart>();
-        for (const part of event.parts) parts.add(part);
-        pending.set(event.jobId, parts);
-        timer ??= setTimeout(flush, windowMs); // fixed window: not restarted
-      },
-    });
-}
-
-// shared by every open stream: merged and formatted once per instance
-this.formatted$ = feed.events$.pipe(batchJobEvents(), share());
-```
+During transcoding, four steps each record progress every 2 seconds, so notifications arrive in bursts. Version 2 wrote every notification to every stream. Version 3 batches once per instance ([`job-events/`](../apps/api/src/job-events/README.md)): the first change opens a 250 ms window, changes to the same job are merged, and when the window closes the result is written once to every open stream. A `resync` skips the window, because it makes clients refetch everything anyway.
 
 Design points (_efficiency D2_):
 
@@ -167,12 +117,7 @@ Response headers include `Cache-Control: no-cache, no-transform` and `X-Accel-Bu
 
 ## Degrading gracefully
 
-The web client shares one stream across pages (reference-counted, and kept for 1 s after the last page unmounts so navigating between pages keeps the connection). Its state drives the polling fallback:
-
-```ts
-// apps/web/src/api/jobs.ts
-refetchInterval: live ? false : JOBS_REFETCH_INTERVAL_MS, // poll only while the stream is not open
-```
+The web client shares one stream across pages (reference-counted, and kept for 1 s after the last page unmounts so navigating between pages keeps the connection). Its state drives the polling fallback: pages poll every 2 s only while the stream is not open ([the jobs page](../apps/web/src/pages/_signed-in/jobs/README.md)).
 
 | What fails                                   | What happens                                                                              | What the user sees               |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------- |
@@ -190,3 +135,49 @@ The principle: **live updates are an optimization, never a dependency.** If any 
 - **RDS Proxy pins sessions that use `LISTEN`**, which defeats pooling. The listener connection should go directly to the database.
 - **Keep the heartbeat well under the load balancer's idle timeout** (15 s against 60 s).
 - **Rolling deploys:** a new payload format and an old API instance can overlap. The old instance logs and ignores payloads it cannot parse, and its clients fall back to polling only if their stream drops. That was acceptable for a single-user app. A stricter approach is to accept both formats for one release.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>SSE, WebSockets or polling?</strong></summary>
+
+The flow is one-way, server to browser, so SSE is enough. It is plain HTTP: the same auth, CORS and load balancer, with no upgrade path. WebSockets add two-way complexity that is not needed. Polling was the starting point and remains the fallback when the stream is down.
+
+</details>
+
+<details>
+<summary><strong>How do you make sure every write produces an event, even from code you forget about?</strong></summary>
+
+Put it in the database. `AFTER INSERT OR UPDATE` triggers on `jobs` and `job_steps` call `pg_notify`. Notifications are sent only on commit, identical payloads are merged within a transaction, and no-op guarded updates fire nothing. No application code can forget.
+
+</details>
+
+<details>
+<summary><strong>Why send "job X changed" instead of the job's data?</strong></summary>
+
+One read path (signed links and access rules stay in the GET endpoints), no stale payloads when events reorder, a tiny contract, and trivial recovery: a missed event is fixed by refetching. The cost is an extra GET per change, kept small by batching.
+
+</details>
+
+<details>
+<summary><strong>NOTIFY is not durable. How do you avoid missing updates?</strong></summary>
+
+When the listener reconnects, the API sends `resync` and clients refetch everything they show. When the browser's stream opens or reconnects, including the first time, it refetches everything it shows. Refetches cancel fetches that started before the change. Event IDs with replay were rejected: a refetch already gives the current state.
+
+</details>
+
+<details>
+<summary><strong>Progress writes flood the stream. What did you change?</strong></summary>
+
+Two things. The payload says which table changed (`job:` or `steps:`), so the jobs list ignores step-only changes. The API batches once per instance in a **fixed** 250 ms window, merging per job, and writes one string to every stream. A sliding (debounce) window would never flush during steady progress.
+
+</details>
+
+<details>
+<summary><strong>How does this work with ten API instances?</strong></summary>
+
+Each instance has one `LISTEN` connection and receives every notification, so any browser can connect to any instance. No sticky sessions, no broker. It stops scaling when the notification rate or the instance count gets large; then you move to Redis, SNS or Kafka with per-subscriber filtering.
+
+</details>

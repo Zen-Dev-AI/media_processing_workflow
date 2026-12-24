@@ -8,7 +8,7 @@ A media team uploads audio and video and needs web-ready outputs: a thumbnail, a
 
 ## 2. My role (10 s)
 
-Solo, end to end: product scope, architecture, the API, worker, web app, AWS infrastructure (CDK) and tests. Built in 10 small changes, each designed first as an OpenSpec proposal with its decisions written down.
+Solo, end to end: product scope, architecture, the API, worker, web app, AWS infrastructure (CDK) and tests. Built in small changes, each designed first as an OpenSpec proposal with its decisions written down.
 
 ## 3. Architecture (60 s)
 
@@ -46,7 +46,7 @@ flowchart LR
 ## 6. Results, with numbers (30 s)
 
 - Works end to end: upload → 10 steps → review → HLS playback, with live status and readable errors on every step.
-- **683 unit and integration tests** (real SQL on PGlite, real ffmpeg, Temporal's time-skipping server) and **45 Playwright e2e tests** against a real AWS stage.
+- **916 unit and integration tests** (real SQL on PGlite, real ffmpeg, Temporal's time-skipping server) and **45 Playwright e2e tests** against a real AWS stage.
 - Estimates, not measured yet: 1,000 uploads a day of 5-minute 1080p is ~200 GB in, ~400 GB of outputs, ~13 vCPUs busy on average (~50 at peak) and ~650 small database writes per job. Load tests with k6 are next; **replace these with measured numbers when I have them**.
 
 ## 7. What I'd do differently (30 s)

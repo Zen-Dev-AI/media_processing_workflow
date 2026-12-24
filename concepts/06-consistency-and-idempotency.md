@@ -14,72 +14,32 @@ So the design never assumes "this runs once" or "this runs in order". It makes e
 
 The most important pattern in the codebase. Every status write states, in its `WHERE` clause, which states it may move _from_. A write whose precondition no longer holds matches no row and does nothing (_walking-skeleton D4_).
 
-```ts
-// apps/worker/src/activities/job-status.activities.ts
-async markFailed(jobId: string, errorMessage: string): Promise<void> {
-  const updated = await this.db
-    .update(jobs)
-    .set({
-      status: 'failed',
-      errorMessage: toSafeErrorMessage(errorMessage),
-      completedAt: sql`now()`,
-      updatedAt: sql`now()`,
-    })
-    .where(
-      and(
-        eq(jobs.id, jobId),
-        inArray(jobs.status, ['queued', 'running', 'awaiting_review']),
-      ),
-    )
-    .returning({ id: jobs.id });
-  this.logOutcome('failed', jobId, updated.length); // 0 rows is normal, not an error
-}
+A failure, for example, is written like this:
+
+```sql illustration
+UPDATE jobs
+SET status = 'failed', error_message = $2, completed_at = now()
+WHERE id = $1
+  AND status IN ('queued', 'running', 'awaiting_review');
 ```
+
+If the job already ended, that updates zero rows, which is normal and not an error. The real writes are in [`activities/`](../apps/worker/src/activities/README.md).
 
 The full table of job transitions:
 
-| Write                   | Sets                                        | Only when the job is                     |
-| ----------------------- | ------------------------------------------- | ---------------------------------------- |
-| Ingestion insert        | `queued`                                    | absent (`ON CONFLICT DO NOTHING`)        |
-| `markStartFailed` (API) | `failed`, "Could not start processing"      | `queued`                                 |
-| `markRunning`           | `running`, `started_at` (+ 9 pending steps) | `queued`                                 |
-| `probeMedia`            | `media_metadata`                            | `running`                                |
-| `markAwaitingReview`    | `awaiting_review` (+ `qc_review` running)   | `running`                                |
-| `markReviewed`          | `succeeded` or `rejected`, review columns   | `awaiting_review`                        |
-| `markFailed`            | `failed`, message                           | `queued`, `running` or `awaiting_review` |
+| Write                   | Sets                                                       | Only when the job is                     |
+| ----------------------- | ---------------------------------------------------------- | ---------------------------------------- |
+| Ingestion insert        | `queued`                                                   | absent (`ON CONFLICT DO NOTHING`)        |
+| `markStartFailed` (API) | `failed`, "Could not start processing"                     | `queued`                                 |
+| `markRunning`           | `running`, `started_at` (+ 10 pending steps)               | `queued`                                 |
+| `markStepSucceeded`     | `media_metadata` (probe) or `captions_language` (captions) | `running`                                |
+| `markAwaitingReview`    | `awaiting_review` (+ `qc_review` running)                  | `running`                                |
+| `markReviewed`          | `succeeded` or `rejected`, review columns                  | `awaiting_review`                        |
+| `markFailed`            | `failed`, message                                          | `queued`, `running` or `awaiting_review` |
 
-Steps have the same kind of guard, shared by every step write (`apps/worker/src/steps/step-writes.ts`):
+Steps have the same kind of guard, shared by every step write ([`steps/`](../apps/worker/src/steps/README.md)). It has two halves: the step itself must not be final, **and** an open job must exist for it.
 
-```ts
-/**
- * The guard on every step write: the steps are not final, and neither is
- * their job. A repeated or late write then matches no row and changes nothing.
- */
-export function openStepsOfOpenJob(
-  db: Database,
-  jobId: string,
-  steps: readonly StepName[],
-): SQL {
-  return and(
-    eq(jobSteps.jobId, jobId),
-    inArray(jobSteps.name, [...steps]),
-    notInArray(jobSteps.status, [...FINAL_STEP_STATUSES]),
-    exists(
-      db
-        .select({ id: jobs.id })
-        .from(jobs)
-        .where(
-          and(
-            eq(jobs.id, jobSteps.jobId),
-            notInArray(jobs.status, [...FINAL_JOB_STATUSES]),
-          ),
-        ),
-    ),
-  )!;
-}
-```
-
-The second half (`EXISTS` an open job) matters: without it, a slow transcode attempt that finishes after the job was already marked `failed` would flip its step to `succeeded` under a failed job.
+The second half (an `EXISTS` on the job) matters: without it, a slow transcode attempt that finishes after the job was already marked `failed` would flip its step to `succeeded` under a failed job.
 
 **Why this pattern instead of the alternatives:**
 
@@ -87,13 +47,13 @@ The second half (`EXISTS` an open job) matters: without it, a slow transcode att
 - **Read, check, then write** in application code has a race window between the read and the write. Two writers both read `running` and both write. A single conditional `UPDATE` is atomic.
 - **`SELECT ... FOR UPDATE`** works, but it holds row locks across round trips, and it is easier to get wrong.
 
-The guard **is** the state machine. Reading the `WHERE` clauses tells you every legal transition, and the database enforces them under any concurrency. That is also why these writes are tested against real SQL (PGlite) and never against a mocked query builder. Removing `markRunning`'s guard made exactly its three no-op tests fail.
+The guard **is** the state machine. Reading the `WHERE` clauses tells you every legal transition, and the database enforces them under any concurrency. That is also why these writes are tested against real SQL (PGlite) and never against a mocked query builder. Removing the status check from `markRunning` makes its tests fail at once ([try it](../apps/worker/src/activities/README.md#try-it)).
 
 **Timestamps come from the database** (`now()`), never from workflow code (which cannot read the clock) and never from the application server (whose clock may differ between machines).
 
 ## Idempotency keys that already exist
 
-The cheapest idempotency key is one the domain already gives you. This system uses three, and never invents one:
+The cheapest idempotency key is one the domain already gives you. This system uses these, and never invents one:
 
 | Operation                  | Natural key                                    | Mechanism                                                                                                                                  |
 | -------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -190,3 +150,28 @@ Different reads need different guarantees, and naming them is a useful interview
 | One output file per key | Activity retries           | Deterministic keys, so overwrites are identical |
 
 None of this uses distributed transactions, two-phase commit or locks. It is natural keys, conditional writes and careful ordering, which is how most real systems at scale do it.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>What is a guarded write, and why is it better than read-then-write?</strong></summary>
+
+A conditional `UPDATE` whose `WHERE` names the allowed previous states: `SET status='failed' WHERE id=$1 AND status IN ('queued','running','awaiting_review')`. It is atomic, so no race between reading and writing. It is idempotent, because a repeat matches nothing. And it is monotonic, because final states can never be left. The set of `WHERE` clauses _is_ the state machine.
+
+</details>
+
+<details>
+<summary><strong>Describe a dual-write problem in this system and how you would fix it properly.</strong></summary>
+
+The upload consumer inserts the job in Postgres and then starts a Temporal run. If the start times out but actually succeeded, and the attempts run out, the job is `failed` while a run exists. A **transactional outbox** fixes it: write the job and a "start" record in one transaction, and have a relay start runs until it succeeds. Alternatively, make Temporal the first writer, with the workflow creating the job row in an activity. Until then, limit the damage: here the run's first activity reports the job's status, and a run whose job already ended stops before doing any work.
+
+</details>
+
+<details>
+<summary><strong>A late retry of a transcode finishes after the job has already failed. What stops it from marking its step succeeded?</strong></summary>
+
+The shared step guard requires the step to be non-final **and** its job to be non-final (`EXISTS` an open job). The late write matches no row.
+
+</details>

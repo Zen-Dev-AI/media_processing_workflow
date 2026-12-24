@@ -1,6 +1,6 @@
 # 8. Media delivery
 
-Processing is only half the job. The outputs have to reach a browser: a thumbnail, a preview, and an adaptive stream. They must stay private, the bytes must not pass through the API, and it should work without a CDN for now. This doc explains signed URLs, how HLS works, and why the API rewrites playlists.
+Processing is only half the job. The outputs have to reach a browser: a thumbnail, a preview, captions, and an adaptive stream. They must stay private, the bytes must not pass through the API, and it should work without a CDN for now. This doc explains signed URLs, how HLS works, and why the API rewrites playlists.
 
 ## The constraint: private files, public delivery
 
@@ -14,17 +14,16 @@ https://<bucket>.s3.<region>.amazonaws.com/jobs/<id>/outputs/thumbnail.jpg
   &X-Amz-Signature=...
 ```
 
-`GET /jobs/:id` returns:
+`GET /jobs/:id` returns four kinds of output:
 
-```ts
-outputs: {
-  thumbnailUrl: string | null,                        // signed, 1 hour
-  preview: { url: string, contentType: string } | null, // signed, 1 hour
-  hlsMasterPath: string | null,                       // an API path, e.g. /jobs/<id>/hls/master.m3u8
-}
-```
+| Output    | What the page gets                                                         |
+| --------- | -------------------------------------------------------------------------- |
+| Thumbnail | A signed link, valid for an hour                                           |
+| Preview   | A signed link and its content type (video, or audio only)                  |
+| Captions  | A signed link and the language that was detected                           |
+| HLS       | A path on the API, such as `/jobs/<id>/hls/master.m3u8`, not a signed link |
 
-Each link is non-null **only if its step succeeded**. That is how the API knows the file exists without asking S3 ([Data model](03-data-model.md#no-job_outputs-table)).
+Each one is present **only if its step succeeded**. That is how the API knows the file exists without asking S3 ([Data model](03-data-model.md#no-job_outputs-table)).
 
 Things to know about presigned URLs:
 
@@ -74,7 +73,7 @@ The options (_pipeline D7_):
 | Proxy segments through the API                       | Rejected: every video byte would pass through Node. That is the wrong load profile, and it is exactly what the upload design avoided. |
 | Bake signed links into playlists when writing them   | Rejected: the links expire while the stored files stay.                                                                               |
 | **The API serves the playlists, signing on the fly** | Picked: playlists are a few KB, and segment bytes still go straight from S3 to the browser.                                           |
-| CloudFront signed cookies                            | Deferred to the deployed stage: one cookie authorizes a whole path, which is the clean solution once there is a CDN.                  |
+| CloudFront signed cookies                            | Proposed, not built: one cookie authorizes a whole path, which is the clean solution once there is a CDN.                             |
 
 ## The design: the API rewrites rendition playlists
 
@@ -91,25 +90,7 @@ The options (_pipeline D7_):
    GET https://<bucket>...segment_00000.ts?X-Amz-Signature=...  (no Authorization)  ---->  bytes
 ```
 
-The rewrite (`apps/api/src/jobs/hls-playlists.service.ts`):
-
-```ts
-/** Replaces each URI line with a signed link; tags and comments stay. */
-private async signSegments(playlist: string, prefix: string) {
-  const lines = playlist.split('\n');
-  const signed = await Promise.all(
-    lines.map(async (line) => {
-      const uri = line.trim();
-      if (uri === '' || uri.startsWith('#')) return line;
-      if (!SEGMENT_FILE.test(uri)) {           // a bare file name only
-        throw new Error(`Unexpected segment URI in ${prefix}: ${uri}`);
-      }
-      return this.outputs.signReadUrl(`${prefix}${uri}`, OUTPUT_LINK_TTL_SECONDS);
-    }),
-  );
-  return signed.join('\n');
-}
-```
+For each rendition playlist, the API replaces every segment line with a signed link and leaves tags and comments alone ([`jobs/`](../apps/api/src/jobs/README.md)).
 
 Details that matter:
 
@@ -122,20 +103,7 @@ Details that matter:
 
 ## The player: auth only where it belongs
 
-hls.js fetches playlists and segments with XHR, so the web app can add a header per request. Playlists need the bearer token. Segments must **not** carry it: S3 rejects a request that has both a presigned query signature and an `Authorization` header (the e2e suite hit exactly this). So the header is added only for API URLs:
-
-```ts
-// apps/web/src/pages/_signed-in/jobs/$jobId/lib/hls-auth.ts
-export function hlsAuthorization(
-  url: string,
-  apiUrl: string,
-  accessToken: string | null,
-): string | null {
-  if (!accessToken) return null;
-  const base = apiUrl.replace(/\/+$/, '');
-  return url.startsWith(`${base}/`) ? `Bearer ${accessToken}` : null;
-}
-```
+hls.js fetches playlists and segments with XHR, so the web app can add a header per request. Playlists need the bearer token. Segments must **not** carry it: S3 rejects a request that has both a presigned query signature and an `Authorization` header (the e2e suite hit exactly this). So the header is added only for API URLs ([the job page](../apps/web/src/pages/_signed-in/jobs/$jobId/README.md)).
 
 Before creating the player, the page makes sure the session has a fresh access token, because VOD playlists are fetched once at load. Because hls.js fetches segments with XHR, the media bucket has a CORS rule allowing `GET` and `HEAD` from the stage's web origin, with the `Range` header. The spike confirmed playback fails with `fragLoadError` without it.
 
@@ -147,10 +115,37 @@ Browsers without Media Source Extensions (older Safari on iOS) play HLS natively
 - **Every playlist request hits the API and Postgres.** That is a few KB and two indexed queries (the job, then its steps) per playlist, once per rendition switch, which is fine at this scale. With many viewers per job, a CDN with signed cookies would serve playlists from the edge.
 - **Thumbnails are not cacheable by URL.** Every `GET /jobs/:id` signs fresh URLs, so the browser sees new URLs each time. The page keeps the first link it saw for each object (`useStableUrl`), because handing a media element a new `src` restarts playback. At scale, a CDN with a stable path is the real fix.
 
-## How it would look on the deployed stage
+## With a CDN (proposed, not built)
+
+Staging already has CloudFront, but only for the web app and the API. Media still comes straight from S3. The `serve-media-through-cloudfront` change proposes this:
 
 ```text
 browser --> CloudFront (signed cookie for /jobs/<id>/outputs/*) --> S3 media (origin access control)
 ```
 
 The API would issue one signed cookie per job page instead of signing every link. Playlists and segments would be cached at the edge, and the media bucket would accept reads only from CloudFront. The `OutputStorage` interface (`signReadUrl`, `readText`) is the seam where that change lands.
+
+## Check yourself
+
+Answer out loud first, then open the answer.
+
+<details>
+<summary><strong>Why can't you just give the HLS player a signed URL to the master playlist?</strong></summary>
+
+A signature covers one key. The player resolves relative URIs in the playlist against the playlist's URL and drops the query string, so every rendition and segment request is unsigned and gets 403. The API serves the playlists and rewrites each segment line into its own signed link. Bytes still come straight from S3. Long term: CloudFront signed cookies.
+
+</details>
+
+<details>
+<summary><strong>Why must the player leave the bearer token off segment requests?</strong></summary>
+
+S3 refuses a request that has both a signature in the URL and an `Authorization` header. The token would also be sent to a host that has no use for it.
+
+</details>
+
+<details>
+<summary><strong>A viewer leaves the page open for two hours, then presses play. What happens?</strong></summary>
+
+The segment links in the playlist have expired, so S3 answers `403`. Reloading fetches a new playlist with new links. Signed cookies on a CDN would remove the problem.
+
+</details>

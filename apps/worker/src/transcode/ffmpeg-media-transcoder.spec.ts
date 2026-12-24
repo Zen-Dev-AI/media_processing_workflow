@@ -30,7 +30,7 @@ import {
 } from './media-transcoder.js';
 
 // These tests run the real ffmpeg and check its output with ffprobe (FFmpeg
-// must be installed; see dev/running-locally.md). The thumbnail reads its
+// must be installed; see docs/running-locally.md). The thumbnail reads its
 // source over HTTP, as a signed S3 URL is in production; transcodes read a
 // local file, as the downloaded copy is (harden-for-growth D3).
 const FFMPEG_PATH = process.env.FFMPEG_PATH ?? 'ffmpeg';
