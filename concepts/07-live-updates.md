@@ -71,7 +71,7 @@ And its limits, which the rest of the design has to handle:
 - **Not durable.** A listener that is disconnected misses notifications. That is covered by `resync`, below.
 - **Payloads up to 8000 bytes.** The payload is a prefix and an ID, far below that.
 - **A trigger is in the write path.** A broken trigger would fail writes. The function is tiny and tested against PGlite.
-- **Hidden behavior.** Triggers are easy to overlook, so they are documented in the migration, in `dev/architecture.md` and here.
+- **Hidden behavior.** Triggers are easy to overlook, so they are documented in the migration, in `docs/architecture.md` and here.
 
 Rejected alternatives (_live-updates D2_): explicit `NOTIFY` calls after each write (forgettable); the worker publishing to Redis, SNS or EventBridge (new infrastructure for a single-database system, and the API's own writes would need it too); the API polling `updated_at` (that moves the polling, it does not remove it).
 

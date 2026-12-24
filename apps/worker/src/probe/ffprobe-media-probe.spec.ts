@@ -18,7 +18,7 @@ import {
 } from './media-probe.js';
 
 // These tests run the real ffprobe (FFmpeg must be installed; see
-// dev/running-locally.md). Fixtures are served over HTTP, as signed S3 URLs
+// docs/running-locally.md). Fixtures are served over HTTP, as signed S3 URLs
 // are in production, so the protocol whitelist is exercised too.
 const FFPROBE_PATH = process.env.FFPROBE_PATH ?? 'ffprobe';
 

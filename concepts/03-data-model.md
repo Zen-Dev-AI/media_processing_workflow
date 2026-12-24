@@ -194,7 +194,7 @@ Drizzle generates SQL migrations from the schema (`pnpm db:generate`). Triggers 
 Two lessons from the history:
 
 - **Adding `NOT NULL` columns to a table with rows needs a plan.** When jobs gained their source columns, the migration started with `DELETE FROM jobs;` because the earlier placeholder rows could not satisfy `NOT NULL`. That was acceptable only because those rows were local test data. In production you would add the column nullable, backfill it, then add the constraint.
-- **Behavior in the database is easy to miss.** The triggers carry a comment, and `dev/architecture.md` and these docs describe them. Anyone who reads only the TypeScript would never learn that every write sends a notification.
+- **Behavior in the database is easy to miss.** The triggers carry a comment, and `docs/architecture.md` and these docs describe them. Anyone who reads only the TypeScript would never learn that every write sends a notification.
 
 ## Testing the data layer
 

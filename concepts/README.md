@@ -4,7 +4,7 @@ These docs teach system design from a real, working system. Each one takes a par
 
 They are written the way a system design interview runs. Start from the problem and its requirements. Sketch the components. Then go deep on the hard parts: consistency, failure handling, backpressure and scaling. The difference from a whiteboard answer is that every claim here points at code you can read, run and break.
 
-> **Where things live.** [`dev/`](../dev/README.md) is for working on the code: setup, commands, conventions and tests. `system-design/` is for understanding the system. The per-change decision records live in [`openspec/changes/archive/`](../openspec/changes/archive), and the required behavior lives in [`openspec/specs/`](../openspec/specs). These docs pull them together into one story and cite them as, for example, _ingestion D7_ (decision D7 of the `add-media-upload-ingestion` design).
+> **Where things live.** [`docs/`](../docs/README.md) is for working on the code: setup, commands, conventions and tests. `concepts/` is for understanding the system. The per-change decision records live in [`openspec/changes/archive/`](../openspec/changes/archive), and the required behavior lives in [`openspec/specs/`](../openspec/specs). These docs pull them together into one story and cite them as, for example, _ingestion D7_ (decision D7 of the `add-media-upload-ingestion` design).
 
 ## Reading order
 

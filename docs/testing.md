@@ -12,7 +12,7 @@ This monorepo combines **Vitest 4** for fast unit tests and **Playwright** for e
 - **Infrastructure tests** (`infra/test/`) synthesize the CDK stack and assert on the CloudFormation template with `aws-cdk-lib/assertions` (bucket settings, the queue and its DLQ, and each role's exact policy), plus unit tests for the deploy and env-sync scripts. They need no AWS account. `pnpm infra:check-access <stage>` is the live counterpart: it assumes each app role against a deployed stage and checks what it may and may not do.
 - **Auth tests in the API** build the app with `createAuthTestApp()` (`apps/api/src/auth/auth-test-app.factory.ts`): the real auth module, guard, rate limits and HTTP protections on a PGlite database, with a fixed test `JWT_SECRET` and an injectable clock, so token expiry is tested without waiting. The refresh-token store runs the library's shared store contract (`authenticationStoreContract`).
 - **Web unit tests** (`apps/web/vitest.config.ts`, Node environment) cover plain modules with no DOM: the API client with the in-memory session (bearer header, one shared refresh on 401, retry, sign-out on a failed refresh; `fetch` is stubbed) and the sign-in redirect check.
-- **ffprobe tests run the real ffprobe** (`apps/worker/src/probe/ffprobe-media-probe.spec.ts`), so FFmpeg must be installed (see `dev/running-locally.md`; set `FFPROBE_PATH` if it is not on `PATH`). They serve `test-fixtures/media` over a local HTTP server, as signed S3 URLs are served in production. The mapping from ffprobe JSON to `MediaMetadata` is tested separately from recorded output.
+- **ffprobe tests run the real ffprobe** (`apps/worker/src/probe/ffprobe-media-probe.spec.ts`), so FFmpeg must be installed (see `docs/running-locally.md`; set `FFPROBE_PATH` if it is not on `PATH`). They serve `test-fixtures/media` over a local HTTP server, as signed S3 URLs are served in production. The mapping from ffprobe JSON to `MediaMetadata` is tested separately from recorded output.
 
 ### Shared test media (`test-fixtures/media`)
 
@@ -92,7 +92,7 @@ Playwright tests live in `apps/e2e/tests/` and are configured in `apps/e2e/playw
 ### Running E2E Tests Locally
 
 1. Make sure FFmpeg is installed (`ffprobe -version` works) and you are signed in to AWS (`aws sts get-caller-identity` works; if not, run `aws sso login`). If your profile is not the default one, set `AWS_PROFILE` (or `E2E_AWS_PROFILE`) in the shell.
-2. Deploy the `e2e` stage (first time, or after it was destroyed; see `dev/running-locally.md` for account setup):
+2. Deploy the `e2e` stage (first time, or after it was destroyed; see `docs/running-locally.md` for account setup):
    ```bash
    pnpm infra:deploy e2e
    ```

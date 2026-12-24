@@ -31,7 +31,7 @@ export async function assertSearchAttributesRegistered(
   const missing = checked.filter((name) => name !== null);
   if (missing.length > 0) {
     throw new Error(
-      `Temporal namespace "${client.options.namespace}" is missing search attributes, or has them with another type: ${missing.join(', ')}. Register them first: see "Search attributes" in dev/running-locally.md`,
+      `Temporal namespace "${client.options.namespace}" is missing search attributes, or has them with another type: ${missing.join(', ')}. Register them first: see "Search attributes" in docs/running-locally.md`,
     );
   }
 }

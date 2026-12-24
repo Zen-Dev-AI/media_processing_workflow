@@ -2,7 +2,7 @@
 
 How to set up, run, test and extend **media_processing_workflow**, a media processing workflow platform built on a TypeScript monorepo using Turborepo, pnpm, NestJS 12, Drizzle ORM, TanStack Start, Tailwind CSS v4, Zod v4, Oxlint, Vitest, and Playwright.
 
-For why the system is built the way it is (the business domain, data flows, tradeoffs and failure modes), read [`system-design/`](../system-design/README.md).
+For why the system is built the way it is (the business domain, data flows, tradeoffs and failure modes), read [`concepts/`](../concepts/README.md).
 
 ## Contents
 

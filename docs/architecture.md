@@ -16,8 +16,8 @@ All workspaces use ESM (`"type": "module"`) and link internal packages via pnpm'
 │   ├── db/                  # @repo/db — Drizzle ORM schema, client, migrations
 │   └── typescript-config/   # @repo/typescript-config — Shared tsconfig presets
 ├── infra/                   # @repo/infra — AWS CDK app: S3, SQS and app roles per stage (dev, e2e)
-├── dev/                     # Developer docs: setup, running, testing, conventions
-├── system-design/           # System design docs: domain, data flows, tradeoffs
+├── docs/                     # Developer docs: setup, running, testing, conventions
+├── concepts/           # System design docs: domain, data flows, tradeoffs
 ├── test-fixtures/media/     # Tiny generated media files for worker tests and e2e
 ├── docker-compose.yml       # Local PostgreSQL 16 + Temporal dev server
 ├── pnpm-workspace.yaml      # pnpm workspace & native addon build allowlist

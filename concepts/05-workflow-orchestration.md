@@ -28,7 +28,7 @@ sequenceDiagram
 
 ## Determinism: the one hard rule
 
-Replay only works if the workflow code makes the **same decisions in the same order** every time it runs. From `dev/architecture.md` and the top of `process-job.workflow.ts`:
+Replay only works if the workflow code makes the **same decisions in the same order** every time it runs. From `docs/architecture.md` and the top of `process-job.workflow.ts`:
 
 - **No I/O in workflow code:** no database, HTTP, files or logging libraries. Side effects go in activities, called through `proxyActivities<...>()`.
 - **No `Date.now()`, `new Date()`, `Math.random()` or Node timers.** Temporal provides deterministic versions (`sleep`, `uuid4`, workflow time). Stored timestamps come from the database (`now()`) inside activities.
@@ -315,7 +315,7 @@ await removeCaptionsJob(providerJobId); // last: a repeat needs the service job
 - **Every step can repeat.** The service job's name comes from the job ID, so a retried start finds the name taken and carries on. A duplicate event changes nothing: the first result wins.
 - **Runs that began before this step existed** replay without it, behind `patched('captions')`.
 
-The full path is in [Architecture](../dev/architecture.md#captions-waiting-for-a-managed-service) (_add-captions D2 to D4_).
+The full path is in [Architecture](../docs/architecture.md#captions-waiting-for-a-managed-service) (_add-captions D2 to D4_).
 
 ## The review gate
 

@@ -522,7 +522,7 @@ Afterwards nothing the stage created remains: the stack, database, load balancer
 
 ## 5. Running Playwright E2E Tests Locally
 
-The suite runs against the `e2e` AWS stage, so deploy it once (`pnpm infra:deploy e2e`) and sign in before running it. Full steps, and how the suite isolates itself from dev, are in [`dev/testing.md`](testing.md#running-e2e-tests-locally).
+The suite runs against the `e2e` AWS stage, so deploy it once (`pnpm infra:deploy e2e`) and sign in before running it. Full steps, and how the suite isolates itself from dev, are in [`docs/testing.md`](testing.md#running-e2e-tests-locally).
 
 ```bash
 pnpm build

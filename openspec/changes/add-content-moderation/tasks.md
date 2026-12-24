@@ -46,7 +46,7 @@ Apply only after `add-captions` is archived. The order follows the vertical slic
 ## 6. Tests, docs and verification
 
 - [ ] 6.1 E2E: 11 steps, `moderation` `skipped`. Review-panel tests check the "Not checked" state.
-- [ ] 6.2 Docs: `dev/architecture.md` (the second event source), `dev/running-locally.md` (settings, cost), `system-design/` (moderation in the review flow), and the Temporal UI tour.
+- [ ] 6.2 Docs: `docs/architecture.md` (the second event source), `docs/running-locally.md` (settings, cost), `concepts/` (moderation in the review flow), and the Temporal UI tour.
 - [ ] 6.3 `pnpm turbo build`, `typecheck`, `lint`, `format:check`, `test`; deploy `dev`, then `pnpm db:migrate`; run e2e on the `e2e` stage.
 - [ ] 6.4 Locally on `dev`: a clip that should be flagged and one that shouldn't. Check the review panel, the seek, the signal in the Temporal UI, and an empty dead-letter queue.
 - [ ] 6.5 `openspec validate add-content-moderation --strict`.
