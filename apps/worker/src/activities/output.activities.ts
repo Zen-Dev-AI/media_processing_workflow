@@ -31,7 +31,11 @@ import {
   THUMBNAIL_FAILED_MESSAGE,
   TRANSCODE_FAILED_MESSAGE,
 } from '../transcode/media-transcoder.js';
-import type { OutputActivitiesApi } from './activities.js';
+import type {
+  OutputActivitiesApi,
+  StepActivityOptions,
+  StepAttempt,
+} from './activities.js';
 import { progressHeartbeat } from './heartbeat.js';
 import { withWorkDir } from './work-dir.js';
 
@@ -60,7 +64,11 @@ export class OutputActivities implements OutputActivitiesApi {
     private readonly steps: StepRecorder,
   ) {}
 
-  async createThumbnail(jobId: string, metadata: MediaMetadata): Promise<void> {
+  async createThumbnail(
+    jobId: string,
+    metadata: MediaMetadata,
+    options?: StepActivityOptions,
+  ): Promise<StepAttempt> {
     // On a timer: it only says that this worker is alive. A stuck FFmpeg is
     // still ended by the activity's start-to-close timeout.
     const ctx = Context.current();
@@ -69,17 +77,18 @@ export class OutputActivities implements OutputActivitiesApi {
       THUMBNAIL_HEARTBEAT_INTERVAL_MS,
     );
     try {
-      await this.makeThumbnail(jobId, metadata);
+      return await this.makeThumbnail(jobId, metadata, options);
     } finally {
       clearInterval(timer);
     }
   }
 
-  private async makeThumbnail(
+  private makeThumbnail(
     jobId: string,
     metadata: MediaMetadata,
-  ): Promise<void> {
-    await this.inWorkDir(jobId, 'thumbnail', false, async (dir, ctx) => {
+    options?: StepActivityOptions,
+  ): Promise<StepAttempt> {
+    return this.inWorkDir(jobId, 'thumbnail', options, async (dir, ctx) => {
       const file = join(dir, 'thumbnail.jpg');
       await this.transcode(
         async () =>
@@ -101,8 +110,12 @@ export class OutputActivities implements OutputActivitiesApi {
     });
   }
 
-  async createPreview(jobId: string, metadata: MediaMetadata): Promise<void> {
-    await this.inWorkDir(jobId, 'preview', true, async (dir, ctx) => {
+  async createPreview(
+    jobId: string,
+    metadata: MediaMetadata,
+    options?: StepActivityOptions,
+  ): Promise<StepAttempt> {
+    return this.inWorkDir(jobId, 'preview', options, async (dir, ctx) => {
       const file = join(dir, 'preview.mp4');
       const progress = this.progressReporter(jobId, 'preview', ctx);
       await this.transcode(
@@ -135,9 +148,10 @@ export class OutputActivities implements OutputActivitiesApi {
     jobId: string,
     renditionName: string,
     metadata: MediaMetadata,
-  ): Promise<void> {
+    options?: StepActivityOptions,
+  ): Promise<StepAttempt> {
     const rendition = findRendition(renditionName);
-    await this.inWorkDir(jobId, rendition.step, true, async (dir, ctx) => {
+    return this.inWorkDir(jobId, rendition.step, options, async (dir, ctx) => {
       const progress = this.progressReporter(jobId, rendition.step, ctx);
       // Its own folder: only the rendition's files get stored.
       const out = join(dir, 'hls');
@@ -173,11 +187,12 @@ export class OutputActivities implements OutputActivitiesApi {
     jobId: string,
     renditionNames: readonly string[],
     metadata: MediaMetadata,
-  ): Promise<void> {
-    await this.steps.run(
+    options?: StepActivityOptions,
+  ): Promise<StepAttempt> {
+    const { stepAttempt } = await this.steps.run(
       jobId,
       'hls_playlist',
-      { attempt: Context.current().info.attempt },
+      { attempt: Context.current().info.attempt, ...options },
       async () => {
         const playlist = masterPlaylist(renditionNames, metadata);
         await this.store(() =>
@@ -189,6 +204,7 @@ export class OutputActivities implements OutputActivitiesApi {
         );
       },
     );
+    return stepAttempt;
   }
 
   private sourceUrl(jobId: string): Promise<string> {
@@ -214,14 +230,16 @@ export class OutputActivities implements OutputActivitiesApi {
   private async inWorkDir(
     jobId: string,
     step: StepName,
-    reportsProgress: boolean,
+    options: StepActivityOptions | undefined,
     work: (dir: string, ctx: Context) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<StepAttempt> {
     const ctx = Context.current();
     const attempt = ctx.info.attempt;
-    await this.steps.run(jobId, step, { attempt, reportsProgress }, () =>
+    const run = { attempt, ...options };
+    const { stepAttempt } = await this.steps.run(jobId, step, run, () =>
       withWorkDir(jobId, step, attempt, (dir) => work(dir, ctx)),
     );
+    return stepAttempt;
   }
 
   /**

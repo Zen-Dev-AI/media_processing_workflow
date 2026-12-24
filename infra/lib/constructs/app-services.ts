@@ -27,6 +27,11 @@ import { DATABASE_NAME } from './stage-database.js';
 export const API_PORT = 3001;
 /** The API's route prefix; CloudFront sends `/api/*` to it. */
 export const API_BASE_PATH = 'api';
+/**
+ * CloudFront, then the load balancer: each appends the address it was called
+ * from to `X-Forwarded-For`. Change it with the path to the API.
+ */
+export const API_PROXY_HOPS = 2;
 export const API_HEALTH_PATH = `/${API_BASE_PATH}/health`;
 
 export interface AppImages {
@@ -153,6 +158,7 @@ export class AppServices extends Construct {
         NODE_ENV: 'production',
         API_PORT: String(API_PORT),
         API_BASE_PATH,
+        TRUSTED_PROXY_HOPS: String(API_PROXY_HOPS),
         CORS_ORIGIN: props.webOrigin,
         AWS_REGION: region,
         INGEST_BUCKET: props.ingestBucketName,

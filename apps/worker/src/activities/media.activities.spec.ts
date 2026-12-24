@@ -15,6 +15,7 @@ import { createTestDb, type TestDb } from '@repo/db/testing';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { StepRecorder } from '../steps/step-recorder.js';
 import { getJob, getSteps, insertJob, insertSteps } from './job.factory.js';
+import type { StepActivityOptions } from './activities.js';
 import { MediaActivities } from './media.activities.js';
 
 const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
@@ -73,8 +74,8 @@ function setup() {
     probe,
     promoteSource: (id: string) =>
       env.run(activities.promoteSource.bind(activities), id),
-    probeMedia: (id: string) =>
-      env.run(activities.probeMedia.bind(activities), id),
+    probeMedia: (id: string, options?: StepActivityOptions) =>
+      env.run(activities.probeMedia.bind(activities), id, options),
   };
 }
 
@@ -147,6 +148,19 @@ describe('MediaActivities', () => {
       status: 'succeeded',
       attempt: 1,
     });
+  });
+
+  it('probeMedia leaves the metadata and success to the workflow when told to', async () => {
+    const { probeMedia } = setup();
+
+    const probed = await probeMedia(JOB_ID, { workflowRecordsSuccess: true });
+
+    expect(probed).toEqual({
+      ...METADATA,
+      stepAttempt: { attempt: 1, startedAt: expect.any(String) },
+    });
+    expect((await getJob(testDb.db, JOB_ID)).mediaMetadata).toBeNull();
+    expect(await step('probe')).toMatchObject({ status: 'running' });
   });
 
   it('probeMedia does not store metadata on a final job', async () => {

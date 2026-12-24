@@ -92,7 +92,13 @@ Two throttler rules, with a global guard (_authentication D8_):
 | `account` | 5 requests per 15 min per email and IP   | Password guessing on sign-in and sign-up |
 | `default` | `THROTTLE_LIMIT` per minute per IP (600) | General abuse protection                 |
 
-Both answer `429`. The counters are in process memory, so with several API instances each instance counts separately, and the effective limit multiplies. A deployed stage needs a shared store (Redis) or edge rate limiting (AWS WAF). This is a known gap.
+Both answer `429`.
+
+**Whose IP?** On staging the API is called by the load balancer, so the connection's own address is the same for every visitor. The visitor's is in `X-Forwarded-For`, a header clients can also send themselves. CloudFront and then the load balancer each append the address they were called from, so the header reads `<anything the client sent>, visitor, CloudFront`. The API counts a fixed number of proxies back from the connection (`TRUSTED_PROXY_HOPS`, 2 on staging) and never looks at what the client sent. Locally there is no proxy, so it is 0 and the header is ignored (_ride-out-outages-and-fix-rate-limit-ips D7_).
+
+This holds as long as requests come through this stage's CloudFront. The load balancer accepts connections from any CloudFront distribution, so someone could point their own at it and rewrite the header there. A secret header that CloudFront adds and the load balancer checks would close that; it is a known gap.
+
+The counters are in process memory, so with several API instances each instance counts separately, and the effective limit multiplies. A deployed stage needs a shared store (Redis) or edge rate limiting (AWS WAF). This is a known gap.
 
 ## Least-privilege IAM per app
 

@@ -1,5 +1,6 @@
 export * from './client.js';
 export * from './database-url.js';
+export * from './dependency-unavailable.js';
 export * from './migrate.js';
 export * from './schema.js';
 export {

@@ -9,6 +9,7 @@ import type {
   SpeechTranscriber,
   Transcription,
 } from '../transcribe/speech-transcriber.js';
+import type { StepActivityOptions } from './activities.js';
 import {
   CAPTIONS_START_FAILED_MESSAGE,
   CAPTIONS_STORE_FAILED_MESSAGE,
@@ -69,8 +70,9 @@ function setup(enabled = true, attempt = 1) {
     storeCaptions,
     start: () => env.run(activities.startCaptions.bind(activities), jobId),
     check: () => env.run(activities.checkCaptions.bind(activities), name),
-    finish: () =>
-      env.run(activities.finishCaptions.bind(activities), jobId, name),
+    finish: (options?: StepActivityOptions) =>
+      env.run(activities.finishCaptions.bind(activities), jobId, name, options),
+    remove: () => env.run(activities.removeCaptionsJob.bind(activities), name),
   };
 }
 
@@ -81,7 +83,12 @@ describe('startCaptions', () => {
   it("transcribes the preview under the stage's name, and leaves the step running", async () => {
     const { start, transcriber } = setup();
 
-    expect(await start()).toEqual({ disabled: false, providerJobId: name });
+    expect(await start()).toEqual({
+      disabled: false,
+      providerJobId: name,
+      attempt: 1,
+      startedAt: expect.any(String),
+    });
 
     expect(transcriber.start).toHaveBeenCalledWith({
       name,
@@ -144,6 +151,24 @@ describe('finishCaptions', () => {
     );
     expect((await getJob(testDb.db, jobId))?.captionsLanguage).toBe('en-US');
     expect(await step()).toMatchObject({ status: 'succeeded' });
+    expect(transcriber.delete).toHaveBeenCalledWith(name);
+  });
+
+  it('leaves the language, success and clean-up to the workflow when told to', async () => {
+    const { start, finish, remove, transcriber } = setup();
+    await start();
+    const byWorkflow = { workflowRecordsSuccess: true } as const;
+
+    expect(await finish(byWorkflow)).toEqual({ language: 'en-US' });
+    // Repeatable: the service job is still there.
+    expect(await finish(byWorkflow)).toEqual({ language: 'en-US' });
+
+    expect(transcriber.delete).not.toHaveBeenCalled();
+    expect((await getJob(testDb.db, jobId))?.captionsLanguage).toBeNull();
+    expect(await step()).toMatchObject({ status: 'running' });
+
+    transcriber.delete.mockRejectedValue(new Error('throttled'));
+    await expect(remove()).resolves.toBeUndefined();
     expect(transcriber.delete).toHaveBeenCalledWith(name);
   });
 
