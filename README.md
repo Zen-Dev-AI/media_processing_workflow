@@ -10,9 +10,11 @@ Changes are planned and recorded with [OpenSpec](https://github.com/Fission-AI/O
 
 You need Node 22, pnpm 10, Docker, FFmpeg, the AWS CLI and an AWS account you can sign in to with SSO. [Running locally](./docs/running-locally.md) covers each one, and the one-time AWS bootstrap.
 
-1. Install, then copy the six `.env` templates ([the list](./docs/running-locally.md#1-environment-files)):
+1. Clone and install, then copy the six `.env` templates ([the commands](./docs/running-locally.md#1-environment-files)):
 
    ```bash
+   git clone https://github.com/Zen-Dev-AI/media_processing_workflow.git
+   cd media_processing_workflow
    pnpm install
    ```
 

@@ -210,7 +210,7 @@ The `temporal` service runs `temporal server start-dev` from the official `tempo
   ```bash
   docker compose logs -f temporal
   ```
-- **Wipe Temporal history only** (keeps PostgreSQL data):
+- **Wipe Temporal history only** (keeps PostgreSQL data). Docker Compose puts your checkout's folder name in front of the volume name, so change `media_processing_workflow` if your folder is called something else:
   ```bash
   docker compose rm -sf temporal
   docker volume rm media_processing_workflow_temporaldata
