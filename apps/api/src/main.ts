@@ -15,7 +15,10 @@ async function bootstrap(): Promise<void> {
   const configService = app.get<ConfigService<EnvConfig, true>>(ConfigService);
 
   applyRoutePrefix(app, configService.get('API_BASE_PATH', { infer: true }));
-  applyHttpSecurity(app, configService.get('CORS_ORIGIN', { infer: true }));
+  applyHttpSecurity(app, {
+    webOrigin: configService.get('CORS_ORIGIN', { infer: true }),
+    trustedProxyHops: configService.get('TRUSTED_PROXY_HOPS', { infer: true }),
+  });
   app.enableShutdownHooks();
 
   const port = configService.get('API_PORT', { infer: true });

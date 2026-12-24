@@ -44,6 +44,11 @@ const VIDEO: MediaMetadata = {
 };
 const AUDIO: MediaMetadata = { ...VIDEO, video: null };
 
+/** What a step activity returns: which attempt did it, and since when. */
+const ATTEMPT = { attempt: 2, startedAt: '2026-12-24T10:00:00.000Z' };
+/** Tells a step activity to leave its success to the workflow. */
+const BY_WORKFLOW = { workflowRecordsSuccess: true };
+
 const REVIEWER = '5a1d0c4e-0000-4000-8000-000000000001';
 const APPROVE: SubmitReviewInput = {
   decision: 'approve',
@@ -105,17 +110,19 @@ describe('processJob workflow', () => {
       markAwaitingReview: vi.fn(async () => {}),
       markReviewed: vi.fn(async () => {}),
       markStepFailed: vi.fn(async () => {}),
+      markStepSucceeded: vi.fn(async () => {}),
       markStepsSkipped: vi.fn(async () => {}),
-      promoteSource: vi.fn(async () => {}),
-      probeMedia: vi.fn(async () => VIDEO),
-      createThumbnail: vi.fn(async () => {}),
-      createPreview: vi.fn(async () => {}),
-      createHlsRendition: vi.fn(async () => {}),
-      writeHlsPlaylist: vi.fn(async () => {}),
+      promoteSource: vi.fn(async () => ATTEMPT),
+      probeMedia: vi.fn(async () => ({ ...VIDEO, stepAttempt: ATTEMPT })),
+      createThumbnail: vi.fn(async () => ATTEMPT),
+      createPreview: vi.fn(async () => ATTEMPT),
+      createHlsRendition: vi.fn(async () => ATTEMPT),
+      writeHlsPlaylist: vi.fn(async () => ATTEMPT),
       // Off unless a test is about captions.
       startCaptions: vi.fn(async () => ({ disabled: true })),
       checkCaptions: vi.fn(async () => ({ status: 'running' })),
-      finishCaptions: vi.fn(async () => {}),
+      finishCaptions: vi.fn(async () => ({ language: 'en-US' })),
+      removeCaptionsJob: vi.fn(async () => {}),
       ...overrides,
     };
   }
@@ -207,18 +214,28 @@ describe('processJob workflow', () => {
       'hls_720p',
       'hls_1080p',
     ]);
-    expect(activities.createThumbnail).toHaveBeenCalledWith(jobId, VIDEO);
-    expect(activities.createPreview).toHaveBeenCalledWith(jobId, VIDEO);
+    expect(activities.createThumbnail).toHaveBeenCalledWith(
+      jobId,
+      VIDEO,
+      BY_WORKFLOW,
+    );
+    expect(activities.createPreview).toHaveBeenCalledWith(
+      jobId,
+      VIDEO,
+      BY_WORKFLOW,
+    );
     expect(activities.createHlsRendition).toHaveBeenCalledTimes(1);
     expect(activities.createHlsRendition).toHaveBeenCalledWith(
       jobId,
       '360p',
       VIDEO,
+      BY_WORKFLOW,
     );
     expect(activities.writeHlsPlaylist).toHaveBeenCalledWith(
       jobId,
       ['360p'],
       VIDEO,
+      BY_WORKFLOW,
     );
     expect(
       calledBefore(activities.createHlsRendition, activities.writeHlsPlaylist),
@@ -243,6 +260,87 @@ describe('processJob workflow', () => {
     expect(activities.markStepFailed).not.toHaveBeenCalled();
   }, 60_000);
 
+  it('records each step as succeeded, before the steps that follow it', async () => {
+    const activities = mockActivities();
+    const { jobId, handle, outcome } = await startAndAwaitReview(activities);
+
+    const recorded = activities.markStepSucceeded.mock.calls;
+    expect(new Set(recorded.map(([, step]) => step))).toEqual(
+      new Set([
+        'promote',
+        'probe',
+        'thumbnail',
+        'preview',
+        'hls_360p',
+        'hls_playlist',
+      ]),
+    );
+    expect(recorded).toHaveLength(6);
+    expect(recorded).toContainEqual([jobId, 'preview', ATTEMPT]);
+    expect(recorded).toContainEqual([
+      jobId,
+      'probe',
+      { ...ATTEMPT, metadata: VIDEO },
+    ]);
+    const orderOf = (step: string) =>
+      activities.markStepSucceeded.mock.invocationCallOrder[
+        recorded.findIndex(([, name]) => name === step)
+      ]!;
+    expect(orderOf('promote')).toBeLessThan(
+      activities.probeMedia.mock.invocationCallOrder[0]!,
+    );
+    expect(orderOf('hls_360p')).toBeLessThan(
+      activities.writeHlsPlaylist.mock.invocationCallOrder[0]!,
+    );
+    await handle.executeUpdate('submitReview', { args: [APPROVE] });
+    await outcome;
+  }, 60_000);
+
+  // Spec "Database outages only delay processing".
+  it('waits out a long outage without doing finished work again', async () => {
+    let failures = 0;
+    const activities = mockActivities({
+      markStepSucceeded: vi.fn(async (_jobId: string, step: string) => {
+        // About 5 minutes of the status writes' backoff.
+        if (step === 'preview' && failures < 14) {
+          failures++;
+          throw new Error('connect ECONNREFUSED');
+        }
+      }),
+      // Ends the run without a review, so time can be skipped.
+      createThumbnail: vi.fn(async () => {
+        throw ApplicationFailure.nonRetryable(THUMBNAIL_FAILED_MESSAGE);
+      }),
+    });
+
+    const { jobId, outcome } = await start(activities);
+    await outcome;
+
+    expect(failures).toBe(14);
+    expect(activities.createPreview).toHaveBeenCalledTimes(1);
+    expect(activities.markStepFailed).toHaveBeenCalledTimes(1);
+    expect(activities.markFailed).toHaveBeenCalledWith(
+      jobId,
+      `thumbnail: ${THUMBNAIL_FAILED_MESSAGE}`,
+    );
+  }, 60_000);
+
+  it('carries on when an old worker did a step and returned nothing', async () => {
+    const activities = mockActivities({
+      createPreview: vi.fn(async () => {}),
+      probeMedia: vi.fn(async () => VIDEO),
+    });
+    const { jobId, handle, outcome } = await startAndAwaitReview(activities);
+
+    expect(activities.markStepSucceeded).toHaveBeenCalledWith(
+      jobId,
+      'preview',
+      {},
+    );
+    await handle.executeUpdate('submitReview', { args: [APPROVE] });
+    expect(await outcome).toEqual({ status: 'succeeded', note: null });
+  }, 60_000);
+
   it('audio only: makes just the preview, then waits for review', async () => {
     const activities = mockActivities({ probeMedia: vi.fn(async () => AUDIO) });
     const { jobId, handle, outcome } = await startAndAwaitReview(activities);
@@ -254,7 +352,11 @@ describe('processJob workflow', () => {
       'hls_1080p',
       'hls_playlist',
     ]);
-    expect(activities.createPreview).toHaveBeenCalledWith(jobId, AUDIO);
+    expect(activities.createPreview).toHaveBeenCalledWith(
+      jobId,
+      AUDIO,
+      BY_WORKFLOW,
+    );
     expect(activities.createThumbnail).not.toHaveBeenCalled();
     expect(activities.createHlsRendition).not.toHaveBeenCalled();
     expect(activities.writeHlsPlaylist).not.toHaveBeenCalled();
@@ -601,7 +703,7 @@ describe('processJob workflow', () => {
       const activities = mockActivities({
         startCaptions: vi.fn(async () => {
           begun.resolve();
-          return { disabled: false, providerJobId: NAME };
+          return { disabled: false, providerJobId: NAME, ...ATTEMPT };
         }),
         markAwaitingReview: vi.fn(async () => reviewed.resolve()),
         ...overrides,
@@ -627,7 +729,24 @@ describe('processJob workflow', () => {
       await run.handle.signal('analysisJobEnded', DONE);
       await reviewed;
 
-      expect(activities.finishCaptions).toHaveBeenCalledWith(run.jobId, NAME);
+      expect(activities.finishCaptions).toHaveBeenCalledWith(
+        run.jobId,
+        NAME,
+        BY_WORKFLOW,
+      );
+      expect(activities.markStepSucceeded).toHaveBeenCalledWith(
+        run.jobId,
+        'captions',
+        { ...ATTEMPT, captionsLanguage: 'en-US' },
+      );
+      // Only once the language is stored: a repeat needs the service job.
+      expect(activities.removeCaptionsJob).toHaveBeenCalledWith(NAME);
+      expect(
+        calledBefore(
+          activities.markStepSucceeded,
+          activities.removeCaptionsJob,
+        ),
+      ).toBe(true);
       expect(
         calledBefore(activities.finishCaptions, activities.markAwaitingReview),
       ).toBe(true);
@@ -919,6 +1038,25 @@ describe('processJob workflow', () => {
       expect(await summaries(handle)).toContain('Record failed: HLS 360p');
     }, 60_000);
   });
+
+  // A real run of speech.mp4 waiting for review, captions included, recorded
+  // on the code just before the workflow wrote each step's success
+  // (ride-out-outages-and-fix-rate-limit-ips D4).
+  it('replays a run started before step success writes', async () => {
+    const history: unknown = JSON.parse(
+      await readFile(
+        new URL(
+          './fixtures/process-job-before-step-success-writes-waiting.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    );
+
+    await expect(
+      Worker.runReplayHistory({ workflowBundle: bundle }, history),
+    ).resolves.toBeUndefined();
+  }, 60_000);
 
   // Histories of real runs of clip.mp4, recorded on the code just before
   // search attributes (add-workflow-search-attributes D4). A run can wait for

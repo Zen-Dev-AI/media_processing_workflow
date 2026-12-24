@@ -3,9 +3,16 @@ import type { JobStatus } from '@repo/contracts/jobs';
 import { STEP_NAMES, type StepName } from '@repo/contracts/steps';
 import { and, type Database, eq, inArray, jobs, jobSteps, sql } from '@repo/db';
 import { DRIZZLE_DB } from '../db/database.module.js';
-import type { JobStatusActivitiesApi, ReviewInput } from './activities.js';
+import type {
+  JobStatusActivitiesApi,
+  ReviewInput,
+  StepSuccess,
+} from './activities.js';
 import { toSafeErrorMessage } from './error-message.js';
-import { openStepsOfOpenJob } from '../steps/step-writes.js';
+import {
+  openStepsOfOpenJob,
+  recordStepSucceeded,
+} from '../steps/step-writes.js';
 
 /**
  * Status writes for a job and its steps (walking-skeleton design D3/D4,
@@ -126,6 +133,14 @@ export class JobStatusActivities implements JobStatusActivitiesApi {
       return updated.length;
     });
     this.logOutcome(approved ? 'succeeded' : 'rejected', jobId, rows);
+  }
+
+  async markStepSucceeded(
+    jobId: string,
+    step: StepName,
+    success: StepSuccess,
+  ): Promise<void> {
+    await recordStepSucceeded(this.db, jobId, step, success);
   }
 
   async markStepFailed(

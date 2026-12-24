@@ -110,7 +110,10 @@ export async function createAuthTestApp(
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication({ logger: false });
   applyRoutePrefix(app, config.API_BASE_PATH);
-  applyHttpSecurity(app, config.CORS_ORIGIN);
+  applyHttpSecurity(app, {
+    webOrigin: config.CORS_ORIGIN,
+    trustedProxyHops: config.TRUSTED_PROXY_HOPS,
+  });
   await app.listen(0, '127.0.0.1');
   return { app, baseUrl: await app.getUrl() };
 }

@@ -24,9 +24,16 @@ describe('EnvSchema auth settings', () => {
       REFRESH_TOKEN_TTL: '7d',
       COOKIE_SECURE: true,
       THROTTLE_LIMIT: 600,
+      TRUSTED_PROXY_HOPS: 0,
       JOB_EVENTS_MAX_STREAMS: 100,
       JOB_EVENTS_HEARTBEAT_MS: 15_000,
     });
+  });
+
+  it.each(['true', '-1', '1.5'])('refuses TRUSTED_PROXY_HOPS=%s', (value) => {
+    expect(
+      EnvSchema.safeParse({ ...base, TRUSTED_PROXY_HOPS: value }).success,
+    ).toBe(false);
   });
 
   it('refuses a heartbeat interval over 30 s', () => {

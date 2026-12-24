@@ -1,4 +1,5 @@
 import { JOB_ERROR_MESSAGE_MAX_LENGTH, STEP_NAMES } from '@repo/contracts';
+import type { MediaMetadata } from '@repo/contracts/uploads';
 import { createTestDb, type TestDb } from '@repo/db/testing';
 import {
   getJob,
@@ -24,6 +25,86 @@ describe('JobStatusActivities (real SQL on PGlite)', () => {
 
   beforeEach(async () => {
     await testDb.reset();
+  });
+
+  describe('markStepSucceeded', () => {
+    const METADATA: MediaMetadata = {
+      container: { formatName: 'mp3', durationSeconds: 1, bitRate: 1 },
+      video: null,
+      audio: { codec: 'mp3', channels: 1, sampleRate: 44_100 },
+    };
+    const step = async (jobId: string, name: string) =>
+      (await getSteps(testDb.db, jobId)).find((s) => s.name === name)!;
+
+    it('ends a running step, clearing its last error', async () => {
+      const job = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, job.id, { preview: 'running' });
+
+      await activities.markStepSucceeded(job.id, 'preview', { attempt: 2 });
+
+      const after = await step(job.id, 'preview');
+      expect(after).toMatchObject({
+        status: 'succeeded',
+        attempt: 2,
+        progress: 100,
+        errorMessage: null,
+      });
+      expect(after.completedAt).toBeInstanceOf(Date);
+    });
+
+    it('fills in a start that was never recorded', async () => {
+      const job = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, job.id);
+      const startedAt = '2026-12-24T10:00:00.000Z';
+
+      await activities.markStepSucceeded(job.id, 'thumbnail', {
+        attempt: 1,
+        startedAt,
+      });
+
+      const after = await step(job.id, 'thumbnail');
+      expect(after).toMatchObject({ status: 'succeeded', progress: null });
+      expect(after.startedAt?.toISOString()).toBe(startedAt);
+    });
+
+    it('stores what the step found on the job', async () => {
+      const job = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, job.id);
+
+      await activities.markStepSucceeded(job.id, 'probe', {
+        metadata: METADATA,
+      });
+      await activities.markStepSucceeded(job.id, 'captions', {
+        captionsLanguage: 'en-US',
+      });
+
+      expect(await getJob(testDb.db, job.id)).toMatchObject({
+        mediaMetadata: METADATA,
+        captionsLanguage: 'en-US',
+      });
+    });
+
+    it('changes nothing when repeated, or once the job has ended', async () => {
+      const open = await insertJob(testDb.db, 'running');
+      await insertSteps(testDb.db, open.id);
+      await activities.markStepSucceeded(open.id, 'promote', { attempt: 1 });
+      const ended = await insertJob(testDb.db, 'failed');
+      await insertSteps(testDb.db, ended.id, { probe: 'running' });
+      const read = () =>
+        Promise.all([
+          getSteps(testDb.db, open.id),
+          getSteps(testDb.db, ended.id),
+          getJob(testDb.db, ended.id),
+        ]);
+      const before = await read();
+
+      await activities.markStepSucceeded(open.id, 'promote', { attempt: 9 });
+      await activities.markStepSucceeded(ended.id, 'probe', {
+        metadata: METADATA,
+      });
+
+      expect(await read()).toEqual(before);
+    });
   });
 
   describe('markRunning', () => {

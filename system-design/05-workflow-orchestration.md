@@ -152,14 +152,14 @@ A good habit for any workflow: **push decisions into pure functions** (`planOutp
 
 Each kind of activity gets a policy that matches its failure profile:
 
-| Activities                                         | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                                 |
-| -------------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
-| Status writes (`markRunning`, `markFailed`, …)     | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.           |
-| `promoteSource`, `probeMedia`                      | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable.   |
-| `createThumbnail`                                  | main      | 2 min          | 30 s      | 3 attempts, 1 s                    | One frame; fast. The heartbeat keeps a dead worker from holding the job up for 2 minutes. |
-| `createPreview`, `createHlsRendition`              | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.         |
-| `writeHlsPlaylist`                                 | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                      |
-| `startCaptions`, `checkCaptions`, `finishCaptions` | main      | 1 min          | —         | 3 attempts, 2 s, ×2                | Each only starts, reads or stores a service job; the workflow does the waiting.           |
+| Activities                                                              | Queue     | `startToClose` | Heartbeat | Retries                            | Reasoning                                                                                 |
+| ----------------------------------------------------------------------- | --------- | -------------- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| Status writes (`markRunning`, `markStepSucceeded`, …)                   | main      | 10 s           | —         | **unlimited**, 1 s → ×2 → max 30 s | Cheap and idempotent. A database outage should delay the status, never lose it.           |
+| `promoteSource`, `probeMedia`                                           | main      | 2 min          | —         | 5 attempts, 1 s, ×2                | Network I/O; transient errors are likely. Permanent errors are thrown as non-retryable.   |
+| `createThumbnail`                                                       | main      | 2 min          | 30 s      | 3 attempts, 1 s                    | One frame; fast. The heartbeat keeps a dead worker from holding the job up for 2 minutes. |
+| `createPreview`, `createHlsRendition`                                   | transcode | 60 min         | 60 s      | 3 attempts, 5 s, ×2                | Long and CPU-heavy. The heartbeat detects a dead worker in a minute, not an hour.         |
+| `writeHlsPlaylist`                                                      | main      | 1 min          | —         | 5 attempts, 1 s                    | A small text upload.                                                                      |
+| `startCaptions`, `checkCaptions`, `finishCaptions`, `removeCaptionsJob` | main      | 1 min          | —         | 3 attempts, 2 s, ×2                | Each only starts, reads or stores a service job; the workflow does the waiting.           |
 
 Two lessons are built into this table:
 
@@ -203,11 +203,13 @@ Error messages shown to users are a **single safe line**: first non-empty line o
 A subtle design question: which code records each step's status? The answer follows from **who has the information** (_pipeline D3_):
 
 - **Only the activity sees each attempt.** Retries happen inside Temporal, invisible to workflow code. So the activity records `running` with the attempt number at the start of every attempt, and records each attempt's error message. It does this through `StepRecorder.run(jobId, step, options, work)`.
+- **Only the workflow can wait out an outage.** An activity has 3 to 5 attempts, and a refused connection fails in milliseconds. So once the activity has completed, the workflow calls `markStepSucceeded`, which retries without limit. Temporal already holds the activity's result, so the transcode never runs again (_ride-out-outages-and-fix-rate-limit-ips D1_).
 - **Only the workflow knows an attempt was the last.** After a failed attempt, the activity cannot tell whether another one follows. So it leaves the step `running` with the error, and the workflow calls `markStepFailed` once the activity has failed for good.
 
 ```ts
 // apps/worker/src/steps/step-recorder.ts (shape)
-await this.update(jobId, step, {
+// Best effort: if Postgres can't be reached, log it and do the work anyway.
+await tryToWrite({
   status: 'running',
   attempt: options.attempt,
   startedAt: sql`coalesce(${jobSteps.startedAt}, now())`, // keep the first start
@@ -215,19 +217,18 @@ await this.update(jobId, step, {
 try {
   result = await work();
 } catch (err) {
-  await this.update(jobId, step, {
-    errorMessage: toSafeErrorMessage(err.message),
-  });
+  await tryToWrite({ errorMessage: toSafeErrorMessage(err.message) });
   throw err; // still "running": Temporal decides whether it retries
 }
-await this.update(jobId, step, {
-  status: 'succeeded',
-  errorMessage: null,
-  completedAt: sql`now()`,
-});
+return { result, stepAttempt }; // the workflow records the success
 ```
 
-Rejected alternatives: wrapping every step in `markStepRunning` and `markStepSucceeded` activities (three times the activities, and still blind to attempts), or a Temporal interceptor that records every activity (more magic, and it would have to dig the job ID and step name out of arguments).
+- **The start and error writes are best effort.** They wait at most 5 seconds for Postgres. During an outage the page can show a step as `pending`, or with an old attempt number. `markStepSucceeded` gets the attempt number and start time from the activity and fills them in.
+- **A step's own error is always the one thrown.** If the failed write replaced it, a permanent failure such as `UnsupportedMedia` would look like a database error and be retried.
+- **What a step found is stored with its success:** the probe's metadata and the captions' language, in the same transaction.
+- **Runs from before this change** have no such commands in their history. `patched('step-success-writes')` keeps them on the old path, where the activity writes its own success.
+
+Rejected alternatives: a `markStepRunning` activity as well (another activity per step, and blind to attempts), waiting for Postgres inside the activity (a waiting transcode holds a worker slot, and a restart loses its work), or a Temporal interceptor that records every activity (more magic, and it would have to dig the job ID and step name out of arguments).
 
 ## Heartbeats: noticing a dead or stuck step quickly
 
@@ -304,7 +305,9 @@ Today one worker process polls both queues. Scaling out means more worker proces
 // apps/worker/src/workflows/process-job.workflow.ts (shape)
 const { providerJobId } = await startCaptions(jobId);
 await awaitAnalysisJob(providerJobId, () => checkCaptions(providerJobId));
-await finishCaptions(jobId, providerJobId);
+const { language } = await finishCaptions(jobId, providerJobId);
+await markStepSucceeded(jobId, 'captions', { captionsLanguage: language });
+await removeCaptionsJob(providerJobId); // last: a repeat needs the service job
 ```
 
 - **Signal here, Update at the review gate.** Nobody waits for an answer to "the job ended", so a signal fits. A reviewer needs to know whether the decision was accepted.

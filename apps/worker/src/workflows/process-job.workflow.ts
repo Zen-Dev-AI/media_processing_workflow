@@ -37,6 +37,9 @@ import type {
   JobStatusActivitiesApi,
   MediaActivitiesApi,
   OutputActivitiesApi,
+  StepActivityOptions,
+  StepAttempt,
+  StepSuccess,
 } from '../activities/activities.js';
 import { analysisJobs, type AwaitAnalysisJob } from './analysis.js';
 import { planOutputs } from './plan.js';
@@ -94,7 +97,7 @@ const { writeHlsPlaylist } = proxyActivities<
 
 // Calls to the analysis services (add-captions D2): each only starts, reads or
 // stores a service job, so they are short; the workflow does the waiting.
-const { startCaptions, checkCaptions, finishCaptions } =
+const { startCaptions, checkCaptions, finishCaptions, removeCaptionsJob } =
   proxyActivities<CaptionsActivitiesApi>({
     startToCloseTimeout: '1 minute',
     retry: {
@@ -112,6 +115,7 @@ const {
   markFailed,
   markAwaitingReview,
   markReviewed,
+  markStepSucceeded,
   markStepFailed,
   markStepsSkipped,
 } = proxyActivities<JobStatusActivitiesApi>({
@@ -156,6 +160,35 @@ function runInfo(): RunInfo {
   };
 }
 
+/** Records a step's success, with what the activity returned. */
+type RecordSuccess = (step: StepName, success: StepSuccess) => Promise<void>;
+
+/**
+ * The workflow records each step's success itself, with the status writes'
+ * unlimited retries. Once a step activity has completed, Temporal holds that
+ * fact, so no database outage can make its work run again
+ * (ride-out-outages-and-fix-rate-limit-ips D1).
+ *
+ * Undefined for a run started before this: its history has no such commands,
+ * and its activities record their own success. Remove the patch as in
+ * runInfo().
+ */
+function successWrites(jobId: string): RecordSuccess | undefined {
+  if (!patched('step-success-writes')) return undefined;
+  return (step, success) =>
+    markStepSucceeded.executeWithOptions(
+      { summary: `Record succeeded: ${STEP_LABELS[step]}` },
+      [jobId, step, success],
+    );
+}
+
+/** Tells a step activity who records its success. */
+function stepOptions(
+  recordSuccess: RecordSuccess | undefined,
+): StepActivityOptions | undefined {
+  return recordSuccess && { workflowRecordsSuccess: true };
+}
+
 /**
  * One run per job; the workflow ID is the job id (walking-skeleton D5).
  * Promotes and probes the source, makes the outputs side by side, then waits
@@ -168,6 +201,7 @@ export async function processJob(
 ): Promise<ProcessJobResult> {
   const { jobId } = input;
   const info = runInfo();
+  const recordSuccess = successWrites(jobId);
   // Before the first await, so no event is missed.
   const awaitAnalysisJob = analysisJobs();
   // Outputs are ready: the gate accepts a decision from here on.
@@ -227,7 +261,7 @@ export async function processJob(
     }
     info.index({ key: JOB_SEARCH_ATTRIBUTES.jobStatus, value: 'running' });
     info.describe('Processing');
-    const metadata = await runSourceSteps(jobId, info);
+    const metadata = await runSourceSteps(jobId, info, recordSuccess);
     info.index(
       { key: JOB_SEARCH_ATTRIBUTES.hasVideo, value: metadata.video !== null },
       {
@@ -240,7 +274,13 @@ export async function processJob(
         value: metadata.container.durationSeconds,
       },
     );
-    await runOutputSteps(jobId, metadata, info, awaitAnalysisJob);
+    await runOutputSteps(
+      jobId,
+      metadata,
+      info,
+      awaitAnalysisJob,
+      recordSuccess,
+    );
     // Open the gate first: the API may see `awaiting_review` in Postgres as
     // soon as the activity writes it, before this code runs again.
     awaitingReview = true;
@@ -279,16 +319,23 @@ export async function processJob(
 async function runSourceSteps(
   jobId: string,
   info: RunInfo,
+  recordSuccess: RecordSuccess | undefined,
 ): Promise<MediaMetadata> {
+  const options = stepOptions(recordSuccess);
   let step: StepName = 'promote';
   try {
-    await promoteSource.executeWithOptions({ summary: STEP_LABELS.promote }, [
-      jobId,
-    ]);
+    const promoted = await promoteSource.executeWithOptions(
+      { summary: STEP_LABELS.promote },
+      [jobId, options],
+    );
+    if (recordSuccess) await recordSuccess(step, { ...promoted });
     step = 'probe';
-    return await probeMedia.executeWithOptions({ summary: STEP_LABELS.probe }, [
-      jobId,
-    ]);
+    const { stepAttempt, ...metadata } = await probeMedia.executeWithOptions(
+      { summary: STEP_LABELS.probe },
+      [jobId, options],
+    );
+    if (recordSuccess) await recordSuccess(step, { ...stepAttempt, metadata });
+    return metadata;
   } catch (err) {
     const message = failureMessage(err);
     await recordStepFailed(jobId, step, message);
@@ -308,7 +355,9 @@ async function runOutputSteps(
   metadata: MediaMetadata,
   info: RunInfo,
   awaitAnalysisJob: AwaitAnalysisJob,
+  recordSuccess: RecordSuccess | undefined,
 ): Promise<void> {
+  const options = stepOptions(recordSuccess);
   // A run begun before captions existed has no such step, and its replay must
   // not meet new commands. See runInfo() on when to remove this.
   const hasCaptionsStep = patched('captions');
@@ -317,10 +366,11 @@ async function runOutputSteps(
   await recordSkipped(jobId, plan.skipped);
   const failures = new Map<StepName, string>();
 
-  async function run(step: StepName, work: () => Promise<void>) {
+  async function run(step: StepName, work: () => Promise<StepAttempt>) {
     if (!plan.run.includes(step)) return false;
     try {
-      await work();
+      const attempt = await work();
+      if (recordSuccess) await recordSuccess(step, { ...attempt });
       return true;
     } catch (err) {
       const message = failureMessage(err);
@@ -338,7 +388,7 @@ async function runOutputSteps(
         run(r.step, () =>
           createHlsRendition.executeWithOptions(
             { summary: STEP_LABELS[r.step] },
-            [jobId, r.name, metadata],
+            [jobId, r.name, metadata, options],
           ),
         ),
       ),
@@ -353,7 +403,7 @@ async function runOutputSteps(
     await run('hls_playlist', () =>
       writeHlsPlaylist.executeWithOptions(
         { summary: STEP_LABELS.hls_playlist },
-        [jobId, names, metadata],
+        [jobId, names, metadata, options],
       ),
     );
   }
@@ -363,10 +413,11 @@ async function runOutputSteps(
       createPreview.executeWithOptions({ summary: STEP_LABELS.preview }, [
         jobId,
         metadata,
+        options,
       ]),
     );
     if (hasCaptionsStep) {
-      await runCaptions(jobId, made, metadata, awaitAnalysisJob);
+      await runCaptions(jobId, made, metadata, awaitAnalysisJob, recordSuccess);
     }
   }
 
@@ -375,6 +426,7 @@ async function runOutputSteps(
       createThumbnail.executeWithOptions({ summary: STEP_LABELS.thumbnail }, [
         jobId,
         metadata,
+        options,
       ]),
     ),
     previewThenCaptions(),
@@ -398,6 +450,7 @@ async function runCaptions(
   hasPreview: boolean,
   metadata: MediaMetadata,
   awaitAnalysisJob: AwaitAnalysisJob,
+  recordSuccess: RecordSuccess | undefined,
 ): Promise<void> {
   const duration = metadata.container.durationSeconds ?? 0;
   if (
@@ -418,16 +471,28 @@ async function runCaptions(
       await recordSkipped(jobId, ['captions']);
       return;
     }
-    const { providerJobId } = started;
+    const { providerJobId, attempt, startedAt } = started;
     await awaitAnalysisJob(providerJobId, () =>
       checkCaptions.executeWithOptions({ summary: `${label}: check` }, [
         providerJobId,
       ]),
     );
-    await finishCaptions.executeWithOptions({ summary: `${label}: store` }, [
-      jobId,
-      providerJobId,
-    ]);
+    const finished = await finishCaptions.executeWithOptions(
+      { summary: `${label}: store` },
+      [jobId, providerJobId, stepOptions(recordSuccess)],
+    );
+    if (recordSuccess) {
+      await recordSuccess('captions', {
+        attempt,
+        startedAt,
+        captionsLanguage: finished?.language,
+      });
+      // Last: until the language is stored, a repeat needs the service job.
+      await removeCaptionsJob.executeWithOptions(
+        { summary: `${label}: clean up` },
+        [providerJobId],
+      );
+    }
   } catch (err) {
     await recordStepFailed(jobId, 'captions', failureMessage(err));
   }
