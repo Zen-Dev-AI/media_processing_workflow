@@ -137,6 +137,12 @@ export const EnvSchema = z.preprocess(
       COOKIE_SECURE: z.stringbool().default(true),
       /** Requests per minute per IP across the API. */
       THROTTLE_LIMIT: z.coerce.number().int().min(1).default(600),
+      /**
+       * Proxies in front of the API that append to `X-Forwarded-For`, so the
+       * rate limits see the visitor's IP. 0 ignores the header. Too high a
+       * number lets clients fake their IP.
+       */
+      TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
       /** Most open GET /job-events streams per API instance (add-live-job-updates D6). */
       JOB_EVENTS_MAX_STREAMS: z.coerce.number().int().min(1).default(100),
       /** Heartbeat interval on an open stream, in ms (D4); under 30 s. */

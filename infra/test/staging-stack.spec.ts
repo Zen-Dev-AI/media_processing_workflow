@@ -297,6 +297,7 @@ describe('staging stack: services (add-staging-stage D5, D7)', () => {
     expect(env).toMatchObject({
       NODE_ENV: 'production',
       API_BASE_PATH: 'api',
+      TRUSTED_PROXY_HOPS: '2',
       DATABASE_SSL: 'require',
       DATABASE_NAME: 'app_db',
       TEMPORAL_ADDRESS: TEMPORAL.address,

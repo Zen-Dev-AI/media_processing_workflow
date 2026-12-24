@@ -73,7 +73,7 @@ Every API route requires a signed-in user unless it is marked `@Public()`. Sign-
 - **Tokens:** access tokens are HS256 JWTs signed with `JWT_SECRET` (15 minutes, issuer `media-api`, audience `media-web`). Refresh tokens are opaque, single-use and rotate on every refresh; a sign-in lasts at most `REFRESH_TOKEN_TTL` (7 days) however often it refreshes. The refresh token never appears in a response body, and only the `/auth/token/*` routes receive or read the cookie.
 - **Public routes:** `GET /health`, `GET /health/ready`, `POST /auth/sign-up`, `POST /auth/token`, `POST /auth/token/refresh`, `POST /auth/token/revoke`.
 - **Browser protections** (`apps/api/src/http-security.ts`, used by `main.ts`): a browser `POST`/`PUT`/`PATCH`/`DELETE` from any origin other than `CORS_ORIGIN` gets `403` (`app.enableCsrfProtection`); requests without `Origin` (curl, scripts) pass.
-- **Rate limits** (`apps/api/src/throttling/`): 5 sign-in or sign-up requests per 15 minutes per email and IP, and `THROTTLE_LIMIT` requests per minute per IP on every route; both answer `429`. Counters live in the API's memory.
+- **Rate limits** (`apps/api/src/throttling/`): 5 sign-in or sign-up requests per 15 minutes per email and IP, and `THROTTLE_LIMIT` requests per minute per IP on every route; both answer `429`. Counters live in the API's memory. The IP is the visitor's own on staging too: `TRUSTED_PROXY_HOPS` says how many proxies to look behind (2 there: CloudFront and the load balancer; 0 locally).
 - **Tables** (`packages/db/src/schema.ts`):
   - `users`: `id` (uuid), `email` (stored trimmed, NFC-normalized and lower-cased; unique), `password_hash` (scrypt, via the package's `PasswordHasher`), `created_at`. Only the sign-in lookup reads the hash.
   - `refresh_tokens`: one row per issued token, keyed by the token's SHA-256 (never the token). `family_id` groups the tokens of one sign-in; `used_at`, `revoked` and `family_expires_at` decide whether it can be spent. `user_id` references `users` with cascade delete. `DrizzleRefreshTokenStore` spends and revokes with single conditional `UPDATE`s, so two simultaneous refreshes cannot both win.
@@ -184,7 +184,7 @@ promote --> probe --+--> thumbnail ---------------------------+
 
 - **Steps that do not apply are skipped.** An audio-only source gets only `preview` (AAC audio in an MP4 file). A video skips renditions taller than itself, except 360p, which always runs (`planOutputs` in `workflows/plan.ts`).
 - **A failed output step does not stop the others.** The job fails only once every output step has ended, with the first failed step's message in step order: `preview: Transcoding failed`. `qc_review` is then skipped. `captions` is the exception: it's an analysis step, so its failure is recorded and the job still goes to review.
-- **Step records.** `markRunning` inserts one `job_steps` row per step, all `pending`. Each activity records its own step (`StepRecorder`): `running` with its attempt number, then `succeeded` or the error message of the attempt. Transcodes record progress (0–100) at most every 2 seconds. Every step write is guarded: steps that are final, or whose job is final, never change.
+- **Step records.** `markRunning` inserts one `job_steps` row per step, all `pending`. Each activity records the attempts of its own step (`StepRecorder`): `running` with the attempt number, and the attempt's error message. Both are best effort: with Postgres down, the work goes on without them. The workflow records `succeeded` (`markStepSucceeded`) once the activity has completed, with unlimited retries, so an outage never repeats finished work. Transcodes record progress (0–100) at most every 2 seconds. Every step write is guarded: steps that are final, or whose job is final, never change.
 - **Outputs** land in the media bucket under `jobs/<jobId>/outputs/`: `thumbnail.jpg`, `preview.mp4` (AAC audio only, for an audio source), and `hls/<rendition>/index.m3u8` with its `segment_00000.ts` files, plus `hls/master.m3u8` listing the renditions that were made. `captions.vtt` holds the captions.
 
 ### Captions: waiting for a managed service
@@ -201,7 +201,9 @@ The `captions` step has Amazon Transcribe turn the preview's speech into WebVTT.
                                               v
  processJob <--signal analysisJobEnded-- AnalysisEventsConsumer (worker)
      |
-     +--> finishCaptions: copy to outputs/captions.vtt, store the language, delete the Transcribe job
+     +--> finishCaptions: copy to outputs/captions.vtt
+     +--> markStepSucceeded: store the language
+     +--> removeCaptionsJob: delete the Transcribe job
 ```
 
 - **A lost event costs time, not the job.** EventBridge delivery is best-effort, so every 10 minutes without a signal the workflow runs `checkCaptions`. After an hour the step fails with `Timed out`.

@@ -15,7 +15,12 @@ import {
   type MediaStorage,
   SourceMissingError,
 } from '../storage/media-storage.js';
-import type { MediaActivitiesApi } from './activities.js';
+import type {
+  MediaActivitiesApi,
+  ProbedMedia,
+  StepActivityOptions,
+  StepAttempt,
+} from './activities.js';
 
 /**
  * The `promote` and `probe` steps of processJob (ingestion design D8,
@@ -35,38 +40,61 @@ export class MediaActivities implements MediaActivitiesApi {
     @Inject(DRIZZLE_DB) private readonly db: Database,
   ) {}
 
-  async promoteSource(jobId: string): Promise<void> {
-    await this.steps.run(jobId, 'promote', { attempt: attempt() }, async () => {
-      try {
-        await this.storage.promoteSource(jobId);
-      } catch (err) {
-        throw toActivityError(err);
-      }
-    });
+  async promoteSource(
+    jobId: string,
+    options?: StepActivityOptions,
+  ): Promise<StepAttempt> {
+    const run = { attempt: attempt(), ...options };
+    const { stepAttempt } = await this.steps.run(
+      jobId,
+      'promote',
+      run,
+      async () => {
+        try {
+          await this.storage.promoteSource(jobId);
+        } catch (err) {
+          throw toActivityError(err);
+        }
+      },
+    );
+    return stepAttempt;
   }
 
-  async probeMedia(jobId: string): Promise<MediaMetadata> {
-    return this.steps.run(jobId, 'probe', { attempt: attempt() }, async () => {
-      let metadata: MediaMetadata;
-      try {
-        const url = await this.storage.createReadUrl(jobId);
-        metadata = await this.probe.probe(url);
-      } catch (err) {
-        throw toActivityError(err);
-      }
-      // Stored now, so a job whose outputs fail later still shows it
-      // (spec "Metadata before the job ends"). Guarded like status writes.
-      await this.db
-        .update(jobs)
-        .set({ mediaMetadata: metadata, updatedAt: sql`now()` })
-        .where(and(eq(jobs.id, jobId), eq(jobs.status, 'running')));
-      this.logger.log(
-        `Job ${jobId}: ${metadata.container.formatName}` +
-          `, video ${metadata.video?.codec ?? 'none'}` +
-          `, audio ${metadata.audio?.codec ?? 'none'}`,
-      );
-      return metadata;
-    });
+  async probeMedia(
+    jobId: string,
+    options?: StepActivityOptions,
+  ): Promise<ProbedMedia> {
+    const run = { attempt: attempt(), ...options };
+    const { result, stepAttempt } = await this.steps.run(
+      jobId,
+      'probe',
+      run,
+      async () => {
+        let metadata: MediaMetadata;
+        try {
+          const url = await this.storage.createReadUrl(jobId);
+          metadata = await this.probe.probe(url);
+        } catch (err) {
+          throw toActivityError(err);
+        }
+        // Stored before the outputs are made, so a job whose outputs fail still
+        // shows it (spec "Metadata before the job ends"). Guarded like status
+        // writes.
+        if (!options) {
+          await this.db
+            .update(jobs)
+            .set({ mediaMetadata: metadata, updatedAt: sql`now()` })
+            .where(and(eq(jobs.id, jobId), eq(jobs.status, 'running')));
+        }
+        this.logger.log(
+          `Job ${jobId}: ${metadata.container.formatName}` +
+            `, video ${metadata.video?.codec ?? 'none'}` +
+            `, audio ${metadata.audio?.codec ?? 'none'}`,
+        );
+        return metadata;
+      },
+    );
+    return options ? { ...result, stepAttempt } : result;
   }
 }
 

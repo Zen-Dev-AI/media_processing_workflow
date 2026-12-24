@@ -146,7 +146,7 @@ function setup(attempt = 1) {
   const env = new MockActivityEnvironment({ attempt });
   const heartbeats: unknown[] = [];
   env.on('heartbeat', (d: unknown) => heartbeats.push(d));
-  const run = (call: () => Promise<void>) => env.run(call);
+  const run = <T>(call: () => Promise<T>) => env.run(call);
   return { transcoder, storage, recorder, activities, run, heartbeats };
 }
 

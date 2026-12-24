@@ -138,14 +138,14 @@ The textbook fix is a **transactional outbox**: insert the job _and_ a "start wo
 The workflow decides, and activities write Postgres. Between "Temporal recorded the decision" and "Postgres has the status" there is always a gap:
 
 - **Normal case:** the write lands milliseconds later.
-- **Postgres is down:** the status activity retries until it succeeds. The UI lags, then catches up.
+- **Postgres is down:** the status activity retries until it succeeds. The UI lags, then catches up. A step's success is one of these writes, so finished work is never repeated. Only a step's start and error writes can be lost, and the success write fills in the start.
 - **The run ended from outside** (terminated in the UI): no more writes will come. The **reconciler** compares the job with the run's real status and writes the outcome ([Workflow orchestration](05-workflow-orchestration.md#reconciliation-the-safety-net)).
 
 So job status is **eventually consistent** with the run, with a bound: a run ending normally is reflected within seconds, and an abnormal ending within about two reconcile intervals.
 
 ### 3. Step activity: upload an output, then mark it succeeded
 
-`StepRecorder` marks a step `succeeded` only **after** the activity uploaded its file. Since output existence is derived from step status ([Data model](03-data-model.md#no-job_outputs-table)), the API never returns a link to a file that is missing. The reverse can happen: a file is uploaded, then the status write fails. That leaves an extra file in S3 that nothing points to. Since keys are deterministic, the retry overwrites it. An extra object is harmless. A missing one would be a broken link.
+The workflow marks a step `succeeded` only **after** the activity uploaded its file and completed. Since output existence is derived from step status ([Data model](03-data-model.md#no-job_outputs-table)), the API never returns a link to a file that is missing. The reverse can happen: a file is uploaded, then the worker dies before the activity completes. That leaves a file in S3 that nothing points to yet. Since keys are deterministic, the retry overwrites it. An extra object is harmless. A missing one would be a broken link.
 
 **Order your writes so that a crash between them leaves a harmless state.** That one rule covers most dual writes: write the thing that is safe to orphan first, and the pointer to it second. HLS follows the same rule: segments are uploaded before their playlist.
 

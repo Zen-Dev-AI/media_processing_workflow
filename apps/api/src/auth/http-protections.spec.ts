@@ -181,3 +181,81 @@ describe('per-IP rate limit', () => {
     });
   });
 });
+
+// specs/authentication: "Rate limits tell clients apart". On staging a
+// request comes from the load balancer, with `X-Forwarded-For` holding what
+// the client sent, then the visitor (added by CloudFront), then CloudFront
+// (added by the load balancer).
+describe('rate limits and X-Forwarded-For', () => {
+  const VISITOR = '203.0.113.7';
+  const OTHER_VISITOR = '198.51.100.20';
+  const CLOUDFRONT = '130.176.0.1';
+  let testDb: TestDb;
+  let app: INestApplication | undefined;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    testDb = await createTestDb();
+  });
+
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+  });
+
+  afterAll(async () => {
+    await testDb.close();
+  });
+
+  async function start(env: Record<string, string>): Promise<void> {
+    ({ app, baseUrl } = await createAuthTestApp(testDb, { env }));
+  }
+
+  /** A failed sign-in for one email; each call counts against its limit. */
+  async function attempt(email: string, forwardedFor: string) {
+    const res = await fetch(`${baseUrl}/auth/token`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': forwardedFor,
+      },
+      body: JSON.stringify({ email, password: 'wrong password' }),
+    });
+    return res.status;
+  }
+
+  const throughStaging = (visitor: string, sentByClient?: string) =>
+    [sentByClient, visitor, CLOUDFRONT].filter(Boolean).join(', ');
+
+  it('behind the proxies, one visitor cannot lock an email out for another', async () => {
+    await start({ TRUSTED_PROXY_HOPS: '2' });
+    const email = `ada-${randomUUID()}@example.com`;
+    for (let i = 0; i < 5; i++) {
+      expect(await attempt(email, throughStaging(VISITOR))).toBe(401);
+    }
+
+    expect(await attempt(email, throughStaging(VISITOR))).toBe(429);
+    expect(await attempt(email, throughStaging(OTHER_VISITOR))).toBe(401);
+  });
+
+  it('behind the proxies, a made-up X-Forwarded-For does not reset the limit', async () => {
+    await start({ TRUSTED_PROXY_HOPS: '2' });
+    const email = `ada-${randomUUID()}@example.com`;
+    for (let i = 0; i < 5; i++) {
+      const fake = throughStaging(VISITOR, `10.0.0.${i}, 10.1.0.${i}`);
+      expect(await attempt(email, fake)).toBe(401);
+    }
+
+    expect(await attempt(email, throughStaging(VISITOR, '10.0.0.9'))).toBe(429);
+  });
+
+  it('with no proxy (the default), ignores X-Forwarded-For', async () => {
+    await start({});
+    const email = `ada-${randomUUID()}@example.com`;
+    for (let i = 0; i < 5; i++) {
+      expect(await attempt(email, `10.0.0.${i}`)).toBe(401);
+    }
+
+    expect(await attempt(email, '10.0.0.9')).toBe(429);
+  });
+});

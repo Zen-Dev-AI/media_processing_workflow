@@ -163,6 +163,7 @@ export class TemporalWorkerService
       ),
       markReviewed: this.jobStatus.markReviewed.bind(this.jobStatus),
       markStepFailed: this.jobStatus.markStepFailed.bind(this.jobStatus),
+      markStepSucceeded: this.jobStatus.markStepSucceeded.bind(this.jobStatus),
       markStepsSkipped: this.jobStatus.markStepsSkipped.bind(this.jobStatus),
       promoteSource: this.media.promoteSource.bind(this.media),
       probeMedia: this.media.probeMedia.bind(this.media),
@@ -173,6 +174,7 @@ export class TemporalWorkerService
       startCaptions: this.captions.startCaptions.bind(this.captions),
       checkCaptions: this.captions.checkCaptions.bind(this.captions),
       finishCaptions: this.captions.finishCaptions.bind(this.captions),
+      removeCaptionsJob: this.captions.removeCaptionsJob.bind(this.captions),
       findUnfinishedJobs: this.reconcile.findUnfinishedJobs.bind(
         this.reconcile,
       ),
