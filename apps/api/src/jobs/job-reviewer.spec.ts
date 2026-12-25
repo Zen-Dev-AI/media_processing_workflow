@@ -3,12 +3,15 @@ import {
   type Client,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
+  WorkflowUpdateRPCTimeoutOrCancelledError,
 } from '@temporalio/client';
 import { vi } from 'vitest';
 import {
   JobReviewer,
-  REVIEW_DEADLINE_MS,
+  REVIEW_ACCEPT_DEADLINE_MS,
+  REVIEW_RECORD_DEADLINE_MS,
   ReviewRefusedError,
+  reviewUpdateId,
 } from './job-reviewer.js';
 
 describe('JobReviewer', () => {
@@ -18,8 +21,9 @@ describe('JobReviewer', () => {
     note: null,
     reviewerId: '44444444-4444-4444-8444-444444444444',
   };
-  const executeUpdate = vi.fn();
-  const getHandle = vi.fn(() => ({ executeUpdate }));
+  const result = vi.fn();
+  const startUpdate = vi.fn();
+  const getHandle = vi.fn(() => ({ startUpdate }));
   const withDeadline = vi.fn(
     async (_deadline: number, fn: () => Promise<unknown>) => fn(),
   );
@@ -30,20 +34,52 @@ describe('JobReviewer', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    startUpdate.mockResolvedValue({ result });
+    result.mockResolvedValue({ status: 'succeeded', note: null });
   });
 
-  it('sends the submitReview Update to the job’s run, with a deadline', async () => {
-    executeUpdate.mockResolvedValue({ status: 'succeeded', note: null });
+  it('sends the submitReview Update to the job’s run, then waits for it to be recorded', async () => {
     const before = Date.now();
 
-    await reviewer.submit(jobId, review);
+    expect(await reviewer.submit(jobId, review)).toBe('recorded');
 
     expect(getHandle).toHaveBeenCalledWith(jobId);
-    expect(executeUpdate).toHaveBeenCalledWith('submitReview', {
+    expect(startUpdate).toHaveBeenCalledWith('submitReview', {
       args: [review],
+      updateId: reviewUpdateId(review),
+      waitForStage: 'ACCEPTED',
     });
-    const [deadline] = withDeadline.mock.calls[0] as unknown as [number];
-    expect(deadline).toBeGreaterThanOrEqual(before + REVIEW_DEADLINE_MS);
+    const [accept, record] = withDeadline.mock.calls.map(([d]) => d - before);
+    expect(accept).toBeGreaterThanOrEqual(REVIEW_ACCEPT_DEADLINE_MS);
+    expect(record).toBeGreaterThanOrEqual(REVIEW_RECORD_DEADLINE_MS);
+    expect(record).toBeLessThan(REVIEW_ACCEPT_DEADLINE_MS);
+  });
+
+  it.each([
+    [
+      'it is not recorded in time',
+      new WorkflowUpdateRPCTimeoutOrCancelledError('Deadline exceeded'),
+    ],
+    [
+      'Temporal goes away meanwhile',
+      new Error('14 UNAVAILABLE: Connection refused'),
+    ],
+  ])('says an accepted decision is accepted when %s', async (_label, err) => {
+    result.mockRejectedValue(err);
+
+    expect(await reviewer.submit(jobId, review)).toBe('accepted');
+  });
+
+  it('gives the same decision the same Update ID, and anything different another', () => {
+    const id = reviewUpdateId(review);
+
+    expect(reviewUpdateId({ ...review })).toBe(id);
+    const others = [
+      { ...review, decision: 'reject' as const },
+      { ...review, note: 'Looks good' },
+      { ...review, reviewerId: jobId },
+    ].map(reviewUpdateId);
+    expect(new Set([id, ...others]).size).toBe(4);
   });
 
   const refused = (type: string) =>
@@ -73,7 +109,11 @@ describe('JobReviewer', () => {
       'not-awaiting-review',
     ],
   ])('throws a refusal when %s', async (_label, err, reason) => {
-    executeUpdate.mockRejectedValue(err);
+    // Temporal reports a refused Update in its result, a closed run at once.
+    (err instanceof WorkflowNotFoundError
+      ? startUpdate
+      : result
+    ).mockRejectedValue(err);
 
     const thrown = await reviewer
       .submit(jobId, review)
@@ -88,9 +128,19 @@ describe('JobReviewer', () => {
       'Temporal is unreachable',
       new Error('14 UNAVAILABLE: Connection refused'),
     ],
-    ['the Update fails another way', refused('SomethingElse')],
+    [
+      'nothing accepts it in time',
+      new WorkflowUpdateRPCTimeoutOrCancelledError('Deadline exceeded'),
+    ],
   ])('passes the error on when %s', async (_label, err) => {
-    executeUpdate.mockRejectedValue(err);
+    startUpdate.mockRejectedValue(err);
+
+    await expect(reviewer.submit(jobId, review)).rejects.toBe(err);
+  });
+
+  it('passes the error on when the Update fails another way', async () => {
+    const err = refused('SomethingElse');
+    result.mockRejectedValue(err);
 
     await expect(reviewer.submit(jobId, review)).rejects.toBe(err);
   });

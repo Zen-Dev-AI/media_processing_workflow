@@ -7,6 +7,7 @@ import {
   jobsQueryOptions,
   JobNotFoundError,
   listJobs,
+  reviewJob,
 } from './jobs';
 
 const JOB_ID = '0b9f2c3e-6d1a-4f6b-9a7e-2c4d5e6f7a8b';
@@ -183,5 +184,27 @@ describe('getJob', () => {
     );
 
     await expect(getJob(JOB_ID)).rejects.toBeInstanceOf(JobNotFoundError);
+  });
+});
+
+describe('reviewJob', () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>();
+
+  beforeEach(() => vi.stubGlobal('fetch', fetchMock));
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+  });
+
+  it.each([
+    [200, true],
+    [202, false],
+  ])('a %i means recorded: %s', async (status, recorded) => {
+    fetchMock.mockResolvedValue(json({ job: JOB }, status));
+
+    const answer = await reviewJob(JOB_ID, { decision: 'approve' });
+
+    expect(answer).toMatchObject({ recorded, job: { id: JOB_ID } });
   });
 });

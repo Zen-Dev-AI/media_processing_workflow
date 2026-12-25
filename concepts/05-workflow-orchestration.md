@@ -200,16 +200,20 @@ The Update has two halves:
 - **The validator** refuses a decision while the outputs aren't ready, after one was accepted, or when a rejection has no note. It runs before anything is recorded, so a refused Update leaves no trace in the run's history.
 - **The handler** remembers the decision, waits until Postgres says `awaiting_review`, writes the result through a guarded update, and returns it to the caller.
 
-How the API maps outcomes (`apps/api/src/jobs/job-reviewer.ts`, 10-second deadline):
+How the API maps outcomes (`apps/api/src/jobs/job-reviewer.ts`, 10 seconds to be accepted, then 3 to be recorded):
 
-| Outcome                                                    | HTTP                                              |
-| ---------------------------------------------------------- | ------------------------------------------------- |
-| Recorded                                                   | `200` with the job, now `succeeded` or `rejected` |
-| Body invalid, or a rejection without a note                | `400`                                             |
-| Refused, or the run already completed (`WorkflowNotFound`) | `409 The job is not awaiting review`              |
-| Temporal unreachable, or no answer within 10 s             | `503 Could not record the review, try again`      |
+| Outcome                                                    | HTTP                                                                |
+| ---------------------------------------------------------- | ------------------------------------------------------------------- |
+| Recorded                                                   | `200` with the job, now `succeeded` or `rejected`                   |
+| Body invalid, or a rejection without a note                | `400`                                                               |
+| Refused, or the run already completed (`WorkflowNotFound`) | `409 The job is not awaiting review`                                |
+| Accepted, but not recorded within 3 more seconds           | `202` with the job, still `awaiting_review`                         |
+| Temporal unreachable, or not accepted within 10 s          | `503`: the decision may still go through, and is safe to send again |
 
-The 10-second deadline bounds only how long the API waits. It does not cancel the Update. If Temporal is slow, or `markReviewed` is still retrying because Postgres is down, the handler may already have set `decision`: the API answers `503`, a retry gets `409`, and the job still ends `succeeded` or `rejected` once the write lands. A clearer answer for that case ("may already be recorded, refresh") is a known gap ([Failure modes](10-failure-modes.md#known-gaps-stated-honestly)).
+The deadlines bound only how long the API waits. They don't cancel the Update. Two details make that safe (_confirm-accepted-reviews D1, D2_):
+
+- **Accepted and recorded are separate waits.** An accepted Update is in the run's history, so it will be recorded even if `markReviewed` is still retrying because Postgres is down. That is a `202`, not an error. A refused Update also ends the first wait normally: only its result says it was refused.
+- **The Update ID is a hash of the decision, note and reviewer.** The same decision sent again joins the first one. A different decision needs a different ID, because Temporal ignores the arguments of an ID it already has: with one ID per job, a reject would be answered with the earlier approve.
 
 ### The ordering race, and why `decision` is set before the first `await`
 
@@ -310,7 +314,7 @@ Errors that retrying cannot fix: the source is missing, the file is not media, o
 <details>
 <summary><strong>Why is the review a Workflow Update and not a Signal?</strong></summary>
 
-A Signal is fire-and-forget: the API could not tell the user that the job was not awaiting review, or that the decision was stored, and double clicks would both be "sent". An Update has a validator that can refuse before anything is recorded, and a handler that returns a result. So the HTTP response is the workflow's own answer: 200, 409 or 400, plus 503 when the API's 10-second wait runs out (the decision may still be recorded).
+A Signal is fire-and-forget: the API could not tell the user that the job was not awaiting review, or that the decision was stored, and double clicks would both be "sent". An Update has a validator that can refuse before anything is recorded, and a handler that returns a result. So the HTTP response is the workflow's own answer: 200, 409 or 400. It is 202 when the decision was accepted but isn't recorded yet, and 503 when nothing accepted it in time.
 
 </details>
 

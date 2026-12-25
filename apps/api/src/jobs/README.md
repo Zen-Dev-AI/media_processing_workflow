@@ -13,13 +13,13 @@ Reading jobs, playing their HLS streams, and approving or rejecting them. Nothin
 | `job-workflow.starter.ts`      | Starts `processJob`; used by [`ingestion/`](../ingestion/README.md) |
 | `../storage/output-storage.ts` | The `OutputStorage` interface: read text, sign a read link          |
 
-| Route                                     | Answers                                                    |
-| ----------------------------------------- | ---------------------------------------------------------- |
-| `GET /jobs`                               | A page of jobs, newest first, with `nextCursor`            |
-| `GET /jobs/:id`                           | The job, its ten steps and links to the outputs that exist |
-| `GET /jobs/:id/hls/master.m3u8`           | The stored master playlist                                 |
-| `GET /jobs/:id/hls/:rendition/index.m3u8` | The rendition's playlist, each segment as a signed link    |
-| `POST /jobs/:id/review`                   | The decided job, or 400, 404, 409, 503                     |
+| Route                                     | Answers                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------- |
+| `GET /jobs`                               | A page of jobs, newest first, with `nextCursor`                     |
+| `GET /jobs/:id`                           | The job, its ten steps and links to the outputs that exist          |
+| `GET /jobs/:id/hls/master.m3u8`           | The stored master playlist                                          |
+| `GET /jobs/:id/hls/:rendition/index.m3u8` | The rendition's playlist, each segment as a signed link             |
+| `POST /jobs/:id/review`                   | The decided job, 202 while it is being saved, or 400, 404, 409, 503 |
 
 ## Data flow
 
@@ -60,28 +60,29 @@ private async signSegments(playlist: string, prefix: string) {
 
 A signed link covers one object. A player resolves segment names against the playlist's URL and drops the signature, so a signed playlist alone can't play. Here the API serves the text and S3 still serves the bytes.
 
-### A review waits for the workflow's answer
+### A review waits twice
 
 From `job-reviewer.ts`:
 
 ```ts
-async submit(jobId: string, review: SubmitReviewInput): Promise<void> {
-  try {
-    await this.client.connection.withDeadline(
-      Date.now() + REVIEW_DEADLINE_MS,
-      () =>
-        // Workflow ID = job id (walking-skeleton D5).
-        this.client.workflow
-          .getHandle(jobId)
-          .executeUpdate(SUBMIT_REVIEW_UPDATE, { args: [review] }),
-    );
-  } catch (err) {
-    throw refusalOf(err) ?? err;
-  }
-}
+const update = await connection.withDeadline(
+  Date.now() + REVIEW_ACCEPT_DEADLINE_MS,
+  () =>
+    // Workflow ID = job id (walking-skeleton D5).
+    workflow
+      .getHandle(jobId)
+      .startUpdate<ProcessJobResult, [SubmitReviewInput]>(
+        SUBMIT_REVIEW_UPDATE,
+        {
+          args: [review],
+          updateId: reviewUpdateId(review),
+          waitForStage: 'ACCEPTED',
+        },
+      ),
+);
 ```
 
-An Update returns a result, so the response says what really happened. `refusalOf` turns the workflow's refusals into 409 or 400. Anything else, such as Temporal being down or slow, becomes 503.
+First for the workflow to accept the decision, then up to 3 seconds for `update.result()`. An accepted decision will be recorded, so if the second wait ends early the route answers 202, not an error. `refusalOf` turns the workflow's refusals into 409 or 400. If nothing accepts the decision in time, the answer is 503.
 
 ### Paging by position
 
@@ -112,7 +113,9 @@ The cursor is the last job's ID, and the query compares `(created_at, id)`. New 
 
 - **Whether an output exists is read from its step**, never from S3. A step is marked succeeded only after its file is stored.
 - **A malformed ID gets the same 404** as an unknown one.
-- **A 503 on review may hide a recorded decision.** The 10-second wait can end while the workflow is still writing. A retry then gets 409.
+- **A refused decision also passes the first wait.** `startUpdate` returns normally for it. The refusal is only in the result.
+- **The update ID is a hash of the decision, note and reviewer.** The same decision sent again joins the first. With one ID per job, Temporal would answer a reject with the earlier approve.
+- **The 202 body is the job as it was read before**, because Postgres may be what is down.
 - **Links last an hour**, so a page left open longer needs a reload.
 
 ## Try it

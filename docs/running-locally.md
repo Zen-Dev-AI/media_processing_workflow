@@ -482,7 +482,8 @@ Afterwards nothing the stage created remains: the stack, database, load balancer
    curl -X POST http://localhost:3001/jobs/$JOB/review -H "authorization: Bearer $TOKEN" \
      -H 'content-type: application/json' -d '{"decision":"approve"}'
    # Expected: {"job":{...,"status":"succeeded",...,"review":{"decision":"approve","note":null,...}}}
-   # Again: {"statusCode":409,"message":"The job is not awaiting review",...}
+   # Again: the same answer. With '{"decision":"reject","note":"No"}':
+   #   {"statusCode":409,"message":"The job is not awaiting review",...}
    curl http://localhost:3001/ingestion/set-aside-events -H "authorization: Bearer $TOKEN"
    # Expected: {"count":0,"events":[],"move":null} when nothing was ever set aside
    curl -i -X POST http://localhost:3001/ingestion/set-aside-events/redrive -H "authorization: Bearer $TOKEN"

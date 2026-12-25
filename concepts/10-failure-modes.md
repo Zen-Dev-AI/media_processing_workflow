@@ -62,14 +62,15 @@ Design rules behind this table ([Workflow orchestration](05-workflow-orchestrati
 
 ## Review failures
 
-| Situation                                  | Response                                      | State afterwards                                                                  |
-| ------------------------------------------ | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| Review while outputs are still being made  | `409` (validator: `NotAwaitingReview`)        | Unchanged                                                                         |
-| A second decision                          | `409`                                         | The first decision stands                                                         |
-| Reject without a note                      | `400` (Zod, then the validator as a backstop) | Unchanged                                                                         |
-| The run already completed                  | `409` (`WorkflowNotFound`)                    | Unchanged                                                                         |
-| Temporal unreachable                       | `503 Could not record the review, try again`  | Still `awaiting_review`                                                           |
-| Temporal slow, or Postgres down, past 10 s | `503`, then `409` on retry                    | Decision may be recorded; job ends `succeeded` or `rejected` once the write lands |
+| Situation                                 | Response                                      | State afterwards                                                       |
+| ----------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
+| Review while outputs are still being made | `409` (validator: `NotAwaitingReview`)        | Unchanged                                                              |
+| A different second decision               | `409`                                         | The first decision stands                                              |
+| Reject without a note                     | `400` (Zod, then the validator as a backstop) | Unchanged                                                              |
+| The run already completed                 | `409` (`WorkflowNotFound`)                    | Unchanged                                                              |
+| Temporal unreachable, or the worker down  | `503`, safe to send again                     | Unchanged, or recorded once the worker is back, if it reached Temporal |
+| Accepted, but Postgres is down or slow    | `202`; the page says it is being saved        | `succeeded` or `rejected` once the write lands                         |
+| The same decision sent again              | Same as the first                             | Recorded once                                                          |
 
 ## Client-side failures
 
@@ -94,7 +95,6 @@ A good design names its weak spots and the cost of closing them:
 | One worker process polls both queues                                 | A CPU-bound transcode competes with status writes on one host | Separate deployments per queue                                                                                                      |
 | `status` columns have no `CHECK` constraint                          | Only TypeScript stops an invalid status                       | Add `CHECK` constraints                                                                                                             |
 | No authorization                                                     | Every user sees every job                                     | Ownership column, filtered queries, per-user SSE filter                                                                             |
-| A review `503` after the 10 s wait can hide a recorded decision      | The user retries and gets `409`                               | Answer `202` or "may already be recorded" when the deadline, not the connection, failed                                             |
 | The DLQ has no alarm                                                 | Someone has to look at the page                               | A CloudWatch alarm on `ApproximateNumberOfMessagesVisible > 0`                                                                      |
 
 ## Planned: failure-scenario tests

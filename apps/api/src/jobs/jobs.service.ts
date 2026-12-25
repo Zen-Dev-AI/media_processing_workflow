@@ -35,7 +35,11 @@ import {
   OUTPUT_STORAGE,
   type OutputStorage,
 } from '../storage/output-storage.js';
-import { JobReviewer, ReviewRefusedError } from './job-reviewer.js';
+import {
+  JobReviewer,
+  type ReviewOutcome,
+  ReviewRefusedError,
+} from './job-reviewer.js';
 
 /** How long the output links in a job detail stay valid (design D7). */
 export const OUTPUT_LINK_TTL_SECONDS = 60 * 60;
@@ -44,7 +48,8 @@ export const JOB_NOT_FOUND_MESSAGE = 'Job not found';
 export const NOT_AWAITING_REVIEW_MESSAGE = 'The job is not awaiting review';
 export const NOTE_REQUIRED_MESSAGE = 'A note is required to reject';
 export const REVIEW_UNAVAILABLE_MESSAGE =
-  'Could not record the review, try again';
+  'We could not confirm your decision. It may still go through. ' +
+  'You can safely send the same decision again.';
 
 const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
@@ -94,7 +99,13 @@ export class JobsService {
 
   /** `GET /jobs/:id` (design D8). */
   async get(id: string): Promise<JobDetailResponse> {
-    const { job, steps } = await this.findWithSteps(id);
+    return this.toDetail(await this.findWithSteps(id));
+  }
+
+  private async toDetail({
+    job,
+    steps,
+  }: JobWithSteps): Promise<JobDetailResponse> {
     const succeeded = new Set(
       steps.filter((s) => s.status === 'succeeded').map((s) => s.name),
     );
@@ -109,16 +120,19 @@ export class JobsService {
 
   /**
    * `POST /jobs/:id/review` (design D13): the workflow validates and records
-   * the decision; the answer is the job as it now is.
+   * the decision; the answer is the job as it now is. While the decision is
+   * only accepted, that is the job as it was: Postgres may be what is down,
+   * so it isn't read again (confirm-accepted-reviews D3).
    */
   async review(
     id: string,
     request: ReviewRequest,
     reviewerId: string,
-  ): Promise<JobDetailResponse> {
-    await this.findWithSteps(id);
+  ): Promise<{ outcome: ReviewOutcome; response: JobDetailResponse }> {
+    const before = await this.findWithSteps(id);
+    let outcome: ReviewOutcome;
     try {
-      await this.reviewer.submit(id, {
+      outcome = await this.reviewer.submit(id, {
         decision: request.decision,
         note: request.note ?? null,
         reviewerId,
@@ -129,10 +143,16 @@ export class JobsService {
           ? new BadRequestException(NOTE_REQUIRED_MESSAGE)
           : new ConflictException(NOT_AWAITING_REVIEW_MESSAGE);
       }
-      this.logger.warn(`Review of job ${id} not recorded: ${String(err)}`);
+      this.logger.warn(`Review of job ${id} not confirmed: ${String(err)}`);
       throw new ServiceUnavailableException(REVIEW_UNAVAILABLE_MESSAGE);
     }
-    return this.get(id);
+    return {
+      outcome,
+      response:
+        outcome === 'recorded'
+          ? await this.get(id)
+          : await this.toDetail(before),
+    };
   }
 
   /**

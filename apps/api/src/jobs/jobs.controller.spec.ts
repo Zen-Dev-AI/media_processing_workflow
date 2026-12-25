@@ -94,6 +94,7 @@ describe('JobsController', () => {
             completedAt: sql`now()`,
           })
           .where(sql`${jobs.id} = ${jobId}`);
+        return 'recorded';
       },
     );
     authorization = `Bearer ${accessToken}`;
@@ -424,6 +425,27 @@ describe('JobsController', () => {
       expect(reviewer.submit).not.toHaveBeenCalled();
     });
 
+    it('answers 202 with the job as it was while the decision is being saved, without Postgres', async () => {
+      const job = await insertJob(testDb.db, { status: 'awaiting_review' });
+      const read = vi.spyOn(testDb.db, 'select');
+      reviewer.submit.mockImplementation(async () => {
+        read.mockImplementation(() => {
+          throw new Error('connect ECONNREFUSED');
+        });
+        return 'accepted';
+      });
+
+      const res = await post(job.id, { decision: 'approve' }).finally(() =>
+        read.mockRestore(),
+      );
+
+      expect(res.status).toBe(202);
+      expect(((await res.json()) as Body).job).toMatchObject({
+        status: 'awaiting_review',
+        review: null,
+      });
+    });
+
     it('answers 503 when Temporal cannot be reached', async () => {
       const job = await insertJob(testDb.db, { status: 'awaiting_review' });
       reviewer.submit.mockRejectedValue(
@@ -434,7 +456,8 @@ describe('JobsController', () => {
 
       expect(res.status).toBe(503);
       expect(((await res.json()) as Body).message).toBe(
-        'Could not record the review, try again',
+        'We could not confirm your decision. It may still go through. ' +
+          'You can safely send the same decision again.',
       );
       expect((await getJob(testDb.db, job.id)).status).toBe('awaiting_review');
     });

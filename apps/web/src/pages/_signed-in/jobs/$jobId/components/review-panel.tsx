@@ -30,11 +30,18 @@ export function ReviewPanel({
       if (!checked.ok) throw new Error(checked.message);
       return reviewJob(job.id, checked.request);
     },
-    onSuccess: async (updated) => {
-      queryClient.setQueryData(jobKeys.detail(job.id), updated);
+    onSuccess: async ({ recorded, job: updated }) => {
+      // Not recorded yet: `updated` is the job as it was, and a live update
+      // may already have brought a newer one.
+      if (recorded) {
+        queryClient.setQueryData(jobKeys.detail(job.id), updated);
+      }
       await queryClient.invalidateQueries({ queryKey: jobKeys.list() });
     },
   });
+
+  // Accepted: this panel goes away once the job is no longer awaiting review.
+  const saving = review.data?.recorded === false;
 
   function submit(decision: ReviewDecision) {
     const checked = checkReview(decision, note);
@@ -92,10 +99,20 @@ export function ReviewPanel({
         </p>
       )}
 
+      {saving && (
+        <p
+          role="status"
+          data-testid="review-saving"
+          className="text-sm text-muted-foreground"
+        >
+          Decision received, saving... This page updates by itself.
+        </p>
+      )}
+
       <div className="flex gap-3">
         <Button
           data-testid="review-approve"
-          disabled={review.isPending}
+          disabled={review.isPending || saving}
           onClick={() => submit('approve')}
         >
           Approve
@@ -103,7 +120,7 @@ export function ReviewPanel({
         <Button
           data-testid="review-reject"
           variant="destructive"
-          disabled={review.isPending}
+          disabled={review.isPending || saving}
           onClick={() => submit('reject')}
         >
           Reject
