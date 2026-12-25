@@ -100,13 +100,24 @@ export const jobDetailQueryOptions = (id: string, live: boolean) =>
       !(error instanceof JobNotFoundError) && failureCount < 3,
   });
 
-/** `POST /jobs/:id/review`: answers with the job as it now is. */
+/** The answer to a review. */
+export interface ReviewAnswer {
+  /**
+   * False while the decision is accepted but not recorded yet (202): `job` is
+   * then still `awaiting_review`, and changes once it is recorded.
+   */
+  recorded: boolean;
+  job: JobDetail;
+}
+
+/** `POST /jobs/:id/review`. */
 export async function reviewJob(
   id: string,
   review: ReviewRequest,
-): Promise<JobDetail> {
-  const data = await api
-    .post(`jobs/${encodeURIComponent(id)}/review`, { json: review })
-    .json();
-  return JobDetailResponseSchema.parse(data).job;
+): Promise<ReviewAnswer> {
+  const response = await api.post(`jobs/${encodeURIComponent(id)}/review`, {
+    json: review,
+  });
+  const { job } = JobDetailResponseSchema.parse(await response.json());
+  return { recorded: response.status !== 202, job };
 }

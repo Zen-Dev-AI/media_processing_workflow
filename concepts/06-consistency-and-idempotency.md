@@ -111,7 +111,7 @@ The workflow marks a step `succeeded` only **after** the activity uploaded its f
 
 ### 4. The review: the API, Temporal and Postgres
 
-The decision passes through three systems. The API calls `executeUpdate` and waits. Temporal runs the validator. The handler writes Postgres through `markReviewed`. Only then does the workflow return the result to the API. The API's `200` therefore means "recorded in both". If Temporal is unreachable the API answers `503` and nothing changed, so the user simply tries again. If Temporal is only slow, or Postgres is down, the Update may already be accepted when the 10-second wait ends: the API still answers `503`, a retry gets `409`, and the job reaches its final status once `markReviewed` succeeds ([Workflow orchestration](05-workflow-orchestration.md#the-review-gate)).
+The decision passes through three systems. The API sends an Update. Temporal runs the validator. The handler writes Postgres through `markReviewed`. Only then does the workflow return the result to the API. The API's `200` therefore means "recorded in both". If Postgres is down, the Update is accepted but not recorded: the API answers `202`, and the job reaches its final status once `markReviewed` succeeds. If nothing accepts the Update in time, the API answers `503`, and the decision may or may not go through. Sending it again is safe either way, because the same decision has the same Update ID ([Workflow orchestration](05-workflow-orchestration.md#the-review-gate)).
 
 ## Races, and how each one is closed
 
@@ -146,7 +146,7 @@ Different reads need different guarantees, and naming them is a useful interview
 | One job per upload      | SQS at-least-once          | Natural key insert                              |
 | One run per job         | Starts retried through SQS | Workflow ID reuse policy                        |
 | One status transition   | Activities at-least-once   | Guarded `UPDATE`                                |
-| One review decision     | Clicks, retries            | Update validator, then a guarded write          |
+| One review decision     | Clicks, retries            | Update ID, validator, then a guarded write      |
 | One output file per key | Activity retries           | Deterministic keys, so overwrites are identical |
 
 None of this uses distributed transactions, two-phase commit or locks. It is natural keys, conditional writes and careful ordering, which is how most real systems at scale do it.

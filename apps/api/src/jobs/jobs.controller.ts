@@ -5,9 +5,11 @@ import {
   Get,
   Header,
   HttpCode,
+  HttpStatus,
   Param,
   Post,
   Query,
+  Res,
   SerializeOptions,
 } from '@nestjs/common';
 import type { CurrentUser as User } from '@repo/contracts/auth';
@@ -21,6 +23,7 @@ import {
   type ReviewRequest,
   ReviewRequestSchema,
 } from '@repo/contracts/jobs';
+import type { Response } from 'express';
 import { HlsPlaylistsService } from './hls-playlists.service.js';
 import { JobsService } from './jobs.service.js';
 
@@ -67,7 +70,10 @@ export class JobsController {
     return this.playlists.rendition(id, rendition);
   }
 
-  /** Approve or reject a job's outputs (design D13). */
+  /**
+   * Approve or reject a job's outputs (design D13). 202 while the decision is
+   * accepted but not recorded yet (confirm-accepted-reviews D3).
+   */
   @Post(':id/review')
   @HttpCode(200)
   @SerializeOptions({ schema: JobDetailResponseSchema })
@@ -75,7 +81,14 @@ export class JobsController {
     @Param('id') id: string,
     @Body({ schema: ReviewRequestSchema }) body: ReviewRequest,
     @CurrentUser() user: User,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<JobDetailResponse> {
-    return this.jobsService.review(id, body, user.id);
+    const { outcome, response } = await this.jobsService.review(
+      id,
+      body,
+      user.id,
+    );
+    if (outcome === 'accepted') res.status(HttpStatus.ACCEPTED);
+    return response;
   }
 }

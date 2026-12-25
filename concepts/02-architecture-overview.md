@@ -124,7 +124,7 @@ sequenceDiagram
   W->>A: GET /jobs/{id}
   U->>W: Approve
   W->>A: POST /jobs/{id}/review
-  A->>T: executeUpdate submitReview
+  A->>T: Update submitReview
   T->>K: run Update handler
   K->>P: markReviewed (succeeded)
   T-->>A: result

@@ -23,7 +23,8 @@ GET /jobs/:id --> summary, graph, thumbnail and preview links (signed)
 hls.js --> master.m3u8, 360p/index.m3u8   from the API, with the token
        --> segments                       from S3, signed, without the token
 
-Approve --> POST /jobs/:id/review --> the answer goes straight into the cache
+Approve --> POST /jobs/:id/review --> 200: the answer goes straight into the cache
+                                        202: "saving", until a live update brings the job
 ```
 
 ## Key code

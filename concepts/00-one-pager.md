@@ -46,13 +46,13 @@ flowchart LR
 ## 6. Results, with numbers (30 s)
 
 - Works end to end: upload → 10 steps → review → HLS playback, with live status and readable errors on every step.
-- **916 unit and integration tests** (real SQL on PGlite, real ffmpeg, Temporal's time-skipping server) and **45 Playwright e2e tests** against a real AWS stage.
+- **928 unit and integration tests** (real SQL on PGlite, real ffmpeg, Temporal's time-skipping server) and **45 Playwright e2e tests** against a real AWS stage.
 - Estimates, not measured yet: 1,000 uploads a day of 5-minute 1080p is ~200 GB in, ~400 GB of outputs, ~13 vCPUs busy on average (~50 at peak) and ~650 small database writes per job. Load tests with k6 are next; **replace these with measured numbers when I have them**.
 
 ## 7. What I'd do differently (30 s)
 
 - **One job-state transition function from day one.** Three writers (ingestion, the status activities and the reconciler) each hand-wrote their own guards, and they drifted: the reconciler can complete a review for any open job, while `markReviewed` requires `awaiting_review`.
-- **Review API waits for "accepted", not "completed".** Today a slow database can return `503` for a decision that was already recorded.
+- **The review API told "accepted" from "recorded" too late.** At first, a slow database could turn a decision that counted into a `503`, and trying again into a `409`. It now answers `202`, and the same decision can be sent again.
 - **Observability earlier:** traces across API → Temporal → worker, and a "why is this job stuck" dashboard.
 - **Paging and source download from the start:** both were obvious once I thought about a month of data instead of a demo.
 
