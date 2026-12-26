@@ -37,7 +37,7 @@ services:
     # packages/contracts/src/workflow-attributes.ts; the worker doesn't start
     # without them. Not `start-dev --search-attribute`: that only works on a
     # new data volume. Repeating this is harmless. Needs Compose 2.30.
-    # See openspec/changes/add-workflow-search-attributes/design.md (D5).
+    # See openspec/changes/archive/2026-12-25-add-workflow-search-attributes/design.md (D5).
     post_start:
       - command:
           - sh

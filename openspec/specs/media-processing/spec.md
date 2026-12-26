@@ -217,3 +217,41 @@ The `preview` and HLS rendition steps SHALL succeed for any supported source wit
 - **GIVEN** a job for an upload whose content is a playlist naming other files
 - **WHEN** its outputs are made
 - **THEN** no output contains the content of a file the playlist names
+
+### Requirement: Long steps run for as long as they advance
+
+An attempt of the `preview` or an HLS rendition step SHALL NOT be ended as stalled while it is receiving its source, transcoding or storing its output, whether or not the source's duration is known. An attempt that stops advancing for 60 seconds SHALL be ended and retried.
+
+#### Scenario: Source with no known duration
+
+- **GIVEN** a job for a browser-recorded WebM file that has no duration and takes 3 minutes to transcode
+- **WHEN** its `preview` step runs
+- **THEN** the step succeeds on its first attempt
+
+#### Scenario: Slow upload
+
+- **GIVEN** a transcode whose output takes 2 minutes to store
+- **WHEN** the output is being stored
+- **THEN** the step succeeds on the same attempt, without transcoding again
+
+#### Scenario: Stalled transcode
+
+- **GIVEN** a transcode that is running but has stopped advancing
+- **WHEN** 60 seconds have passed
+- **THEN** the attempt is ended and the step is retried
+
+### Requirement: Database outages only delay processing
+
+A step SHALL NOT fail, and finished work SHALL NOT be repeated, because the database can't be reached. The step's record SHALL be brought up to date once the database is back. Runs started before the workflow recorded its steps' successes are excepted: they finish as they began.
+
+#### Scenario: Outage when a transcode finishes
+
+- **GIVEN** a job whose `preview` transcode finishes while the database is down
+- **WHEN** the database comes back 5 minutes later
+- **THEN** the `preview` step becomes `succeeded` without being transcoded again, and the job carries on
+
+#### Scenario: Permanent failure during an outage
+
+- **GIVEN** a job whose file is not media, probed while the database is down
+- **WHEN** the database comes back
+- **THEN** the job is `failed` with the error message `probe: Unsupported media: no audio or video stream found`

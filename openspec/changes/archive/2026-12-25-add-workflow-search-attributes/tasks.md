@@ -13,6 +13,8 @@ No database or API contract changes. The order: checks, the shared keys, the loc
 
   Record both in design.md D5. Don't register anything.
 
+  **Not checked** (2026-12-25): it needs the staging stage's Temporal Cloud namespace and a working API key. Staging was destroyed on 2026-12-21 and its key's secret deleted, and the project is closing without another deploy. The startup check was only proven against the local server. Do this before staging is deployed again.
+
 ## 2. Shared keys
 
 - [x] 2.1 `@repo/contracts/workflow-attributes` (no Zod): the six keys as plain `{ name, type }` objects, the registration list, and the startup queries. Unit tests pin the names, types, and that no key holds personal data.

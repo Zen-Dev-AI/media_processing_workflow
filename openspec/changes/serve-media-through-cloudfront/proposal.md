@@ -1,5 +1,7 @@
 # Proposal
 
+> **Parked on 2026-12-26:** CloudFront playback isn't needed for a project that isn't running in production, and the project is complete.
+
 ## Why
 
 Job outputs reach the browser straight from S3 through signed links. For HLS, the API reads every rendition playlist from S3 and rewrites each segment line into its own signed link, because a relative segment URI would lose the signature. That costs a storage read, plus 100 or more signatures, on every playlist request. The segments are never cached, so every viewer pulls every byte from the bucket in one region.

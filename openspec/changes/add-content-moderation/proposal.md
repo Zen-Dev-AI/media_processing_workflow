@@ -1,5 +1,7 @@
 # Proposal
 
+> **Parked on 2026-12-26:** it mostly repeats the pattern that captions already show, and the project is complete.
+
 ## Why
 
 Every job ends at a person's review, and the reviewer has to watch the whole video to spot unsafe content. Amazon Rekognition Video can scan the preview first and point at what it found, with timestamps. The reviewer then starts from "possible violence at 0:42" instead of from nothing.

@@ -138,13 +138,13 @@ The system SHALL return jobs via `GET /jobs` to any signed-in user, newest first
 
 ### Requirement: Unsupported media fails without retrying
 
-A job whose source file is not readable media, or contains neither a video nor an audio stream, SHALL end in status `failed` without retrying, with the error message `Unsupported media: no audio or video stream found`.
+A job whose source file is not readable media, or contains neither a video nor an audio stream, SHALL end in status `failed` without retrying, with the error message `probe: Unsupported media: no audio or video stream found`.
 
 #### Scenario: File is not media
 
 - **GIVEN** a job whose uploaded file is declared as `video/mp4` but is not a media file
 - **WHEN** its processing runs
-- **THEN** the job's status is `failed` with the error message `Unsupported media: no audio or video stream found`
+- **THEN** the job's status is `failed` with the error message `probe: Unsupported media: no audio or video stream found`
 - **AND** processing is not retried
 
 ### Requirement: Jobs page
@@ -455,3 +455,19 @@ While an accepted decision is not recorded yet, the job page SHALL say that it w
 - **WHEN** a signed-in user approves it and the decision is accepted but not recorded yet
 - **THEN** the page says the decision was received and is being saved, with the review buttons off
 - **AND** it shows the job as `succeeded` once the decision is recorded, without a reload
+
+### Requirement: Only accepted media formats are read
+
+A job whose source file is not in an accepted audio or video container format, such as a playlist, SHALL end in status `failed` without retrying, with the error message `probe: Unsupported media: this file format is not accepted`. The system SHALL NOT read any file or address that such a file names.
+
+#### Scenario: Uploaded playlist
+
+- **GIVEN** a job whose uploaded file is an HLS playlist naming a media file at another address
+- **WHEN** its processing runs
+- **THEN** the job's status is `failed` with the error message `probe: Unsupported media: this file format is not accepted`
+- **AND** the address named in the playlist is never requested
+
+#### Scenario: Common formats
+
+- **WHEN** a user uploads a playable MP4, MOV, WebM, MKV, MP3, WAV, M4A, FLAC or Ogg file
+- **THEN** its format is accepted and the job is processed
