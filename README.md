@@ -6,6 +6,15 @@ Built on a TypeScript monorepo using **Turborepo**, **pnpm workspaces**, **NestJ
 
 Changes are planned and recorded with [OpenSpec](https://github.com/Fission-AI/OpenSpec): see [`openspec/`](./openspec) for the current specs and the history of changes.
 
+## Status
+
+The project is complete, and no new features are planned.
+
+- **Parked:** two proposals that won't be built, [content moderation](./openspec/changes/add-content-moderation/proposal.md) and [media through CloudFront](./openspec/changes/serve-media-through-cloudfront/proposal.md). Each says why.
+- **Known gaps in the code:** the reconciler (`apps/worker/src/reconcile/reconcile.activities.ts`) has its own copy of the job status rules, so a change to them must be made in both places. The design's other weak spots are in [Failure modes](./concepts/10-failure-modes.md#known-gaps-stated-honestly), and the open UI issues are in the [UX walkthrough](./docs/ux-walkthrough.md).
+- **Never checked on staging:** the search attribute check against Temporal Cloud, and per-visitor rate limits behind the real proxies.
+- **Not run since the last fix:** the Playwright suite, which needs the `e2e` AWS stage.
+
 ## Quick Start
 
 You need Node 22, pnpm 10, Docker, FFmpeg, the AWS CLI and an AWS account you can sign in to with SSO. [Running locally](./docs/running-locally.md) covers each one, and the one-time AWS bootstrap.
